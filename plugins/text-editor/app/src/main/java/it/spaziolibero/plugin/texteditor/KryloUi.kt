@@ -26,7 +26,7 @@ import android.widget.TextView
  * Linguaggio visivo Krylo Manager per i plugin ufficiali: stessa
  * palette Monet (Material You) chiaro/scuro di sistema dell'app
  * principale, header "Krylo Manager", schede arrotondate, pills
- * strette, pulsanti a pillola, press feedback e feedback aptico.
+ * strette, pulsanti a pillola, press feedback, feedback aptico, finestra non immersive con inset corretti.
  * Prima ogni plugin aveva fondo scuro fisso e controlli di sistema:
  * generico e scollegato da Krylo, anche in tema chiaro.
  */
@@ -71,18 +71,20 @@ class KryloUi(private val a: Activity) {
             accent = monetAccent ?: Color.parseColor("#B8860B")
         }
         try {
+            // Finestra NON full immersive: niente layout sotto status
+            // bar/navigation bar (prima header accavallato all'orologio).
+            // Barre colorate come lo sfondo, contenuto sotto le barre,
+            // inset di sistema applicati in rootLayout()/scroll().
             a.window.setBackgroundDrawable(ColorDrawable(cream))
-            a.window.statusBarColor = Color.TRANSPARENT
-            a.window.navigationBarColor = Color.TRANSPARENT
+            a.window.statusBarColor = cream
+            a.window.navigationBarColor = cream
             if (Build.VERSION.SDK_INT >= 29) {
                 a.window.isStatusBarContrastEnforced = false
                 a.window.isNavigationBarContrastEnforced = false
             }
             val lum = (0.299 * Color.red(cream) + 0.587 * Color.green(cream) +
                 0.114 * Color.blue(cream)) / 255.0
-            var flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            var flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
             if (lum > 0.5) {
                 flags = flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
                 if (Build.VERSION.SDK_INT >= 26)
@@ -229,12 +231,29 @@ class KryloUi(private val a: Activity) {
         })
         return box
     }
+    /** Inset corretti: padding base + inset di sistema (status bar,
+     *  navigation bar, cutout). Con finestra non immersive gli inset
+     *  residui sono piccoli, ma in landscape/cutout proteggono. */
+    fun applyInsets(view: View, left: Int, top: Int, right: Int, bottom: Int) {
+        view.setPadding(dp(left), dp(top), dp(right), dp(bottom))
+        view.setOnApplyWindowInsetsListener { v, insets ->
+            @Suppress("DEPRECATION")
+            v.setPadding(dp(left) + insets.systemWindowInsetLeft,
+                dp(top) + insets.systemWindowInsetTop,
+                dp(right) + insets.systemWindowInsetRight,
+                dp(bottom) + insets.systemWindowInsetBottom)
+            insets
+        }
+        view.requestApplyInsets()
+    }
     fun rootLayout() = LinearLayout(a).apply {
         orientation = LinearLayout.VERTICAL; setBackgroundColor(cream)
-        setPadding(dp(16), dp(6), dp(16), dp(24))
+        applyInsets(this, 16, 10, 16, 24)
     }
     fun scroll(root: LinearLayout) = ScrollView(a).apply {
         setBackgroundColor(cream); isFillViewport = true; addView(root)
+        // Gli inset li gestisce rootLayout dentro lo scroll.
+        setOnApplyWindowInsetsListener { _, insets -> insets }
     }
     /** Conferma a scheda arrotondata Monet, pulsanti a pillola. */
     fun confirm(title: String, message: String, negative: String,
