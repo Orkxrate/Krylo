@@ -1,17 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.SpazioLibero" parent="android:Theme.Material.Light.NoActionBar">
+    <style name="Theme.Krylo" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">#FAF6EE</item>
-        <item name="android:statusBarColor">#26201A</item>
-        <item name="android:navigationBarColor">#26201A</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:fontFamily">sans</item>
     </style>
     <style name="Theme.DialogDark" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:windowAnimationStyle">@android:style/Animation.Dialog</item>
         <item name="android:windowBackground">#221F1B</item>
         <item name="android:textColorPrimary">#F5F0E8</item>
         <item name="android:textColorSecondary">#A8A29E</item>
     </style>
     <style name="Theme.DialogLight" parent="android:Theme.Material.Light.Dialog.Alert">
+        <item name="android:windowAnimationStyle">@android:style/Animation.Dialog</item>
         <item name="android:windowBackground">#FFFDF8</item>
         <item name="android:textColorPrimary">#1C1917</item>
         <item name="android:textColorSecondary">#78716C</item>
