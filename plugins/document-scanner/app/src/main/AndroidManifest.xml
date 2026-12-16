@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest package="it.spaziolibero.plugin.documentscanner"
+    xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <provider android:authorities="it.spaziolibero.app.pluginsettings" />
+        <package android:name="it.spaziolibero.app" />
+    </queries>
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="Krylo Document Scanner"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.KryloPlugin"
+        android:roundIcon="@mipmap/ic_launcher_round">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter android:label="Krylo Document Scanner">
+                <action android:name="it.spaziolibero.app.action.PLUGIN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter android:label="Krylo Document Scanner">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter android:label="Krylo Document Scanner">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <meta-data
+                android:name="krylo_plugin_description"
+                android:value="Document scanner: camera or images to multi-page PDF/JPG in Download, no OCR" />
+        </activity>
+        <provider
+            android:name=".CacheShareProvider"
+            android:authorities="it.spaziolibero.plugin.documentscanner.cache"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>
