@@ -48,22 +48,39 @@ class MainActivity : Activity() {
     private lateinit var padField: EditText
     private lateinit var ui: KryloUi
 
-    private val itLang get() = Locale.getDefault().language == "it"
-    private fun s(it: String, en: String) = if (itLang) it else en
+    // Lingua scelta in Krylo Manager (non quella del telefono):
+    // s() usa ui, quindi va chiamato solo dopo ui = KryloUi(this)
+    // in onCreate, prima di buildUi()/handleIntent().
+    private fun s(it: String, en: String) =
+        PluginStrings.translate(ui.language, it, en)
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_LONG).show()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // ui per primo: legge tema/lingua/sfondo Krylo dall'intent e
+        // s()/buildUi() dipendono da ui.language e dai suoi colori.
         ui = KryloUi(this)
         buildUi()
         handleIntent(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Tema/lingua/sfondo Krylo cambiati mentre eravamo in
+        // background: ricrea cosi' KryloUi e testi si riallineano.
+        if (KryloUi.appearanceChanged(this)) recreate()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIntent(intent)
+        // setIntent prima del controllo: appearanceChanged legge il
+        // nuovo intent; se aspetto/lingua sono cambiati ricrea
+        // (onCreate rilegge intent e cartella), altrimenti gestisci
+        // subito la nuova cartella senza perdere lo stato.
+        if (KryloUi.appearanceChanged(this)) recreate()
+        else handleIntent(intent)
     }
 
     private fun handleIntent(intent: Intent?) {
