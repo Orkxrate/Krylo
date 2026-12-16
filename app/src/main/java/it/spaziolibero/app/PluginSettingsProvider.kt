@@ -74,7 +74,8 @@ class PluginSettingsProvider : ContentProvider() {
             "it.spaziolibero.plugin.texteditor",
             "it.spaziolibero.plugin.batchrename",
             "it.spaziolibero.plugin.audioextractor",
-            "it.spaziolibero.plugin.folderbackup"
+            "it.spaziolibero.plugin.folderbackup",
+            "it.spaziolibero.plugin.documentscanner"
         )
     }
 }
