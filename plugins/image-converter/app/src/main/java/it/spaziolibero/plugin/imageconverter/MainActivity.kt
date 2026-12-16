@@ -26,7 +26,6 @@ import android.widget.Toast
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
-import java.util.Locale
 import kotlin.concurrent.thread
 
 /**
@@ -56,8 +55,10 @@ class MainActivity : Activity() {
     private val formatBtns = mutableMapOf<String, Button>()
     private val scaleBtns = mutableMapOf<Int, Button>()
 
-    private val itLang get() = Locale.getDefault().language == "it"
-    private fun s(it: String, en: String) = if (itLang) it else en
+    // Lingua scelta in Krylo Manager (via KryloUi), non quella di
+    // sistema. ui e' inizializzata in onCreate prima di buildUi()/
+    // handleIntent() e nessuna s() viene chiamata prima.
+    private fun s(it: String, en: String) = PluginStrings.translate(ui.language, it, en)
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_LONG).show()
 
@@ -68,10 +69,20 @@ class MainActivity : Activity() {
         handleIntent(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Tema/lingua/sfondo cambiati in Krylo mentre il plugin era
+        // in background: ricrea per applicare la nuova appearance.
+        if (::ui.isInitialized && KryloUi.appearanceChanged(this)) recreate()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIntent(intent)
+        // Se l'appearance e' cambiata ricrea (onCreate gestira' il
+        // nuovo intent gia' impostato con setIntent), altrimenti
+        // gestisci subito il file ricevuto.
+        if (KryloUi.appearanceChanged(this)) recreate() else handleIntent(intent)
     }
 
     private fun handleIntent(intent: Intent?) {
