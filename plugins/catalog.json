@@ -26,16 +26,16 @@
       "versionName": "1.0.4"
     },
     {
-      "apk": "Krylo-Batch-Rename-1.0.4.apk",
+      "apk": "Krylo-Batch-Rename-1.0.5.apk",
       "description": "Batch rename files in a folder: find/replace, prefix/suffix, numbering, mandatory preview, collisions skipped. No permissions, no internet; folder chosen with the system picker. Coherent Krylo Manager Monet UI following the theme, language and background chosen in Krylo, non-immersive window with correct system insets.",
       "id": "batch-rename",
       "name": "Krylo Batch Rename",
       "package": "it.spaziolibero.plugin.batchrename",
-      "sha256": "f4ba85d5d7908878250e314eff631e022eaf3072b0ab3dfe676521867fdb0b91",
+      "sha256": "fd3a2425ce5a1681eb0d081eed75c75551947c729cc5f78931947aac38a8f99f",
       "size": 841654,
-      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Batch-Rename-1.0.4.apk",
-      "versionCode": 5,
-      "versionName": "1.0.4"
+      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Batch-Rename-1.0.5.apk",
+      "versionCode": 6,
+      "versionName": "1.0.5"
     },
     {
       "apk": "Krylo-Audio-Extractor-1.0.4.apk",
