@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.view.Gravity
 import android.view.MotionEvent
@@ -25,6 +26,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
+import java.util.Locale
 
 /**
  * Linguaggio visivo Krylo Manager per i plugin ufficiali: stessa
@@ -47,6 +49,10 @@ class KryloUi(private val a: Activity) {
     var accentSoft = Color.parseColor("#F5ECD7"); private set
     var dark = false; private set
     var themeMode = "sistema"; private set
+    var bgColor = "predefinito"; private set
+    var languageMode = "sistema"; private set
+    var language = "en"; private set
+    var appearanceSignature = ""; private set
 
     init {
         val systemDark = (a.resources.configuration.uiMode and
@@ -57,21 +63,28 @@ class KryloUi(private val a: Activity) {
         // plugin. La ricordiamo nelle preferenze del plugin cosi'
         // anche l'avvio autonomo dal launcher resta coerente con
         // Krylo, invece di seguire sempre e solo il sistema.
-        val themePrefs = a.getSharedPreferences("krylo_theme", Context.MODE_PRIVATE)
-        val extraMode = a.intent?.getStringExtra("krylo_theme_mode")
-        if (extraMode == "sistema" || extraMode == "chiaro" || extraMode == "scuro") {
-            themePrefs.edit()
-                .putString("mode", extraMode)
-                .putString("bg_color",
-                    a.intent?.getStringExtra("krylo_bg_color") ?: "predefinito")
-                .apply()
-        }
-        themeMode = themePrefs.getString("mode", "sistema") ?: "sistema"
+        // Fonte corrente: provider read-only di Krylo Manager. Cosi'
+        // tema, lingua e sfondo seguono l'app anche dal launcher e
+        // dopo un cambio impostazioni; extras e preferenze ricordate
+        // sono solo fallback per Krylo vecchie o plugin autonomo.
+        val appearance = resolveAppearance(a)
+        themeMode = appearance.themeMode
+        bgColor = appearance.bgColor
+        languageMode = appearance.languageMode
+        language = appearance.language
+        appearanceSignature = appearance.signature
         dark = when (themeMode) {
             "scuro" -> true
             "chiaro" -> false
             else -> systemDark
         }
+        a.getSharedPreferences("krylo_theme", Context.MODE_PRIVATE).edit()
+            .putString("mode", themeMode)
+            .putString("bg_color", bgColor)
+            .putString("language_mode", languageMode)
+            .putString("language", language)
+            .putString("appearance_signature", appearanceSignature)
+            .apply()
         fun monet(id: Int): Int? = if (Build.VERSION.SDK_INT >= 31) try {
             a.getColor(id)
         } catch (e: Exception) { null } else null
@@ -100,7 +113,7 @@ class KryloUi(private val a: Activity) {
         }
         // Sfondo personalizzato scelto in Krylo (stessa mappa
         // dell'app principale); predefinito = Monet di sistema.
-        bgOverride(themePrefs.getString("bg_color", "predefinito"))?.let { cream = it }
+        bgOverride(bgColor)?.let { cream = it }
         try {
             // Tema esplicito chiaro/scuro: il tema XML di sistema
             // (values/values-night) non basta quando Krylo forza
@@ -354,5 +367,90 @@ class KryloUi(private val a: Activity) {
         dlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         val safeW = minOf((a.resources.displayMetrics.widthPixels * 0.90f).toInt(), dp(560))
         dlg.window?.setLayout(safeW, ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+
+    data class Appearance(
+        val themeMode: String,
+        val bgColor: String,
+        val languageMode: String,
+        val language: String
+    ) {
+        val signature: String get() =
+            listOf(themeMode, bgColor, languageMode, language).joinToString("|")
+    }
+
+    companion object {
+        private val SUPPORTED_LANGUAGES = setOf("it", "en", "es", "fr", "de", "pt")
+        private val SUPPORTED_THEMES = setOf("sistema", "chiaro", "scuro")
+        private val SUPPORTED_BACKGROUNDS = setOf(
+            "predefinito", "azzurro", "verde", "arancio", "rosa", "viola")
+
+        private fun cleanTheme(v: String?) =
+            v?.takeIf { it in SUPPORTED_THEMES } ?: "sistema"
+        private fun cleanBackground(v: String?) =
+            v?.takeIf { it in SUPPORTED_BACKGROUNDS } ?: "predefinito"
+        private fun cleanLanguageMode(v: String?) =
+            v?.takeIf { it == "sistema" || it in SUPPORTED_LANGUAGES } ?: "sistema"
+        private fun resolveLanguage(mode: String, resolved: String?): String =
+            if (mode == "sistema") {
+                Locale.getDefault().language.takeIf { it in SUPPORTED_LANGUAGES } ?: "en"
+            } else mode
+
+        private fun appearance(
+            themeMode: String?, bgColor: String?,
+            languageMode: String?, language: String?
+        ): Appearance {
+            val lm = cleanLanguageMode(languageMode)
+            return Appearance(
+                cleanTheme(themeMode),
+                cleanBackground(bgColor),
+                lm,
+                resolveLanguage(lm, language)
+            )
+        }
+
+        private fun providerAppearance(a: Activity): Appearance? = try {
+            val uri = Uri.parse(
+                "content://it.spaziolibero.app.pluginsettings/settings")
+            a.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                if (!c.moveToFirst()) null else appearance(
+                    c.getString(c.getColumnIndexOrThrow("theme_mode")),
+                    c.getString(c.getColumnIndexOrThrow("bg_color")),
+                    c.getString(c.getColumnIndexOrThrow("language_mode")),
+                    c.getString(c.getColumnIndexOrThrow("language"))
+                )
+            }
+        } catch (e: Exception) { null }
+
+        fun resolveAppearance(a: Activity): Appearance {
+            providerAppearance(a)?.let { return it }
+            val i = a.intent
+            if (i?.hasExtra("krylo_theme_mode") == true ||
+                i?.hasExtra("krylo_language_mode") == true ||
+                i?.hasExtra("krylo_language") == true) {
+                return appearance(
+                    i.getStringExtra("krylo_theme_mode"),
+                    i.getStringExtra("krylo_bg_color"),
+                    i.getStringExtra("krylo_language_mode"),
+                    i.getStringExtra("krylo_language")
+                )
+            }
+            val p = a.getSharedPreferences("krylo_theme", Context.MODE_PRIVATE)
+            return appearance(
+                p.getString("mode", "sistema"),
+                p.getString("bg_color", "predefinito"),
+                p.getString("language_mode", "sistema"),
+                p.getString("language", null)
+            )
+        }
+
+        /** True se Krylo ha cambiato tema/lingua/sfondo da quando
+         *  questa schermata plugin e' stata costruita. */
+        fun appearanceChanged(a: Activity): Boolean {
+            val current = providerAppearance(a) ?: return false
+            val saved = a.getSharedPreferences("krylo_theme", Context.MODE_PRIVATE)
+                .getString("appearance_signature", null)
+            return saved != current.signature
+        }
     }
 }
