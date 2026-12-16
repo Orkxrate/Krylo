@@ -1,1 +1,17 @@
-{"catalogVersion":1,"plugins":[{"apk":"Krylo-Image-Converter-1.0.0.apk","description":"Convert, resize and compress images (JPEG/PNG/WebP). No permissions, no internet; results go to Download.","id":"image-converter","name":"Krylo Image Converter","package":"it.spaziolibero.plugin.imageconverter","sha256":"a9d8ba5e62029aa4ae12070f8734cfd7bf9bb6cb5175ad6024c60c43efc0c18a","size":742209,"url":"https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Image-Converter-1.0.0.apk","versionCode":1,"versionName":"1.0.0"}]}
+{
+  "catalogVersion": 1,
+  "plugins": [
+    {
+      "apk": "Krylo-Image-Converter-1.0.1.apk",
+      "description": "Convert, resize and compress images (JPEG/PNG/WebP). No permissions, no internet; results go to Download.",
+      "id": "image-converter",
+      "name": "Krylo Image Converter",
+      "package": "it.spaziolibero.plugin.imageconverter",
+      "sha256": "25982e1fb8f7f9848e1567ea48a6007b76a08b03ddf8319f4560a1926451d63a",
+      "size": 742209,
+      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Image-Converter-1.0.1.apk",
+      "versionCode": 2,
+      "versionName": "1.0.1"
+    }
+  ]
+}
