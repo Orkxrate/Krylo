@@ -32,6 +32,7 @@
         <package android:name="it.spaziolibero.plugin.imageconverter" />
         <package android:name="it.spaziolibero.plugin.texteditor" />
         <package android:name="it.spaziolibero.plugin.batchrename" />
+        <package android:name="it.spaziolibero.plugin.audioextractor" />
     </queries>
 
     <application
