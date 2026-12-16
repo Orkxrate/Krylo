@@ -2,52 +2,64 @@
   "catalogVersion": 1,
   "plugins": [
     {
-      "apk": "Krylo-Image-Converter-1.0.2.apk",
-      "description": "Convert, resize and compress images (JPEG/PNG/WebP). No permissions, no internet; results go to Download. Coherent Krylo Manager Monet UI.",
+      "apk": "Krylo-Image-Converter-1.0.3.apk",
+      "description": "Convert, resize and compress images (JPEG/PNG/WebP). No permissions, no internet; results go to Download. Coherent Krylo Manager Monet UI, non-immersive window with correct system insets.",
       "id": "image-converter",
       "name": "Krylo Image Converter",
       "package": "it.spaziolibero.plugin.imageconverter",
-      "sha256": "8ed8839af9e08fa80fedd60d5bf97488a1c3e3ad0d78829dc54aa89e6ab0b253",
+      "sha256": "edf18653becefc6adca11edc2187e8e1eb9269ecd283eb6bfc9f7c0f72decd43",
       "size": 829366,
-      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Image-Converter-1.0.2.apk",
+      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Image-Converter-1.0.3.apk",
+      "versionCode": 4,
+      "versionName": "1.0.3"
+    },
+    {
+      "apk": "Krylo-Text-Editor-1.0.2.apk",
+      "description": "Advanced text and code editor: find/replace, line numbers, stats, word wrap, undo/redo, light syntax highlighting. No permissions, no internet; save a copy to Download, original never overwritten silently. Coherent Krylo Manager Monet UI, non-immersive window with correct system insets.",
+      "id": "text-editor",
+      "name": "Krylo Text Editor",
+      "package": "it.spaziolibero.plugin.texteditor",
+      "sha256": "e5b2f616df6039723b476086e5264d0a577ccbe86034f16852cdd35bf9c4d15c",
+      "size": 833462,
+      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Text-Editor-1.0.2.apk",
       "versionCode": 3,
       "versionName": "1.0.2"
     },
     {
-      "apk": "Krylo-Text-Editor-1.0.1.apk",
-      "description": "Advanced text and code editor: find/replace, line numbers, stats, word wrap, undo/redo, light syntax highlighting. No permissions, no internet; save a copy to Download, original never overwritten silently. Coherent Krylo Manager Monet UI.",
-      "id": "text-editor",
-      "name": "Krylo Text Editor",
-      "package": "it.spaziolibero.plugin.texteditor",
-      "sha256": "2cddda914be832e9b37ea04bd6c82810894887dbfe8606badbb9ac23f327c163",
-      "size": 829366,
-      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Text-Editor-1.0.1.apk",
-      "versionCode": 2,
-      "versionName": "1.0.1"
-    },
-    {
-      "apk": "Krylo-Batch-Rename-1.0.1.apk",
-      "description": "Batch rename files in a folder: find/replace, prefix/suffix, numbering, mandatory preview, collisions skipped. No permissions, no internet; folder chosen with the system picker. Coherent Krylo Manager Monet UI.",
+      "apk": "Krylo-Batch-Rename-1.0.2.apk",
+      "description": "Batch rename files in a folder: find/replace, prefix/suffix, numbering, mandatory preview, collisions skipped. No permissions, no internet; folder chosen with the system picker. Coherent Krylo Manager Monet UI, non-immersive window with correct system insets.",
       "id": "batch-rename",
       "name": "Krylo Batch Rename",
       "package": "it.spaziolibero.plugin.batchrename",
-      "sha256": "b9f7b4c18e10f80a3e429ca076c4d30747d01e5554e374aa89759b4da140e0b0",
+      "sha256": "c47d761d95a1035afb0764cad7f920a0225e79ae679ed53ffd39bc852ffc4c8e",
       "size": 829366,
-      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Batch-Rename-1.0.1.apk",
-      "versionCode": 2,
-      "versionName": "1.0.1"
+      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Batch-Rename-1.0.2.apk",
+      "versionCode": 3,
+      "versionName": "1.0.2"
     },
     {
-      "apk": "Krylo-Audio-Extractor-1.0.1.apk",
-      "description": "Extract audio from video: original track without re-encoding (AAC/AMR/Opus/Vorbis/FLAC) or AAC .m4a transcode for other codecs. Multiple audio tracks supported. No permissions, no internet; result verified and saved to Download. Coherent Krylo Manager Monet UI.",
+      "apk": "Krylo-Audio-Extractor-1.0.2.apk",
+      "description": "Extract audio from video: original track without re-encoding (AAC/AMR/Opus/Vorbis/FLAC) or AAC .m4a transcode for other codecs. Multiple audio tracks supported. No permissions, no internet; result verified and saved to Download. Coherent Krylo Manager Monet UI, non-immersive window with correct system insets.",
       "id": "audio-extractor",
       "name": "Krylo Audio Extractor",
       "package": "it.spaziolibero.plugin.audioextractor",
-      "sha256": "d1a3978e4d31656012127e64e9e09f751428ee2cc67d1d05177ceef0a170cfe7",
-      "size": 833462,
-      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Audio-Extractor-1.0.1.apk",
-      "versionCode": 2,
-      "versionName": "1.0.1"
+      "sha256": "59a9baed8de17e5bd7792feeafd3b073cd6b7f41e2f4c7b4874944393e9c9135",
+      "size": 837558,
+      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Audio-Extractor-1.0.2.apk",
+      "versionCode": 3,
+      "versionName": "1.0.2"
+    },
+    {
+      "apk": "Krylo-Folder-Backup-1.0.0.apk",
+      "description": "Recursive folder backup to a verified ZIP in Download (fast/balanced/maximum compression, progress and cancel) and safe restore into a chosen folder: existing files are skipped, never overwritten, unsafe paths rejected. No permissions, no internet; folders chosen with the system picker. Coherent Krylo Manager Monet UI, non-immersive window with correct system insets.",
+      "id": "folder-backup",
+      "name": "Krylo Folder Backup",
+      "package": "it.spaziolibero.plugin.folderbackup",
+      "sha256": "2b55b7f47aed4c63ee57d09e1c7291c61c7b6398fb48fa044011e5967e0da06c",
+      "size": 759734,
+      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Folder-Backup-1.0.0.apk",
+      "versionCode": 1,
+      "versionName": "1.0.0"
     }
   ]
 }
