@@ -38,7 +38,6 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.nio.charset.Charset
-import java.util.Locale
 import kotlin.concurrent.thread
 
 /**
@@ -74,8 +73,10 @@ class MainActivity : Activity() {
     private var snapshotRunnable: Runnable? = null
     private var highlightRunnable: Runnable? = null
 
-    private val itLang get() = Locale.getDefault().language == "it"
-    private fun s(it: String, en: String) = if (itLang) it else en
+    // Lingua secondo la scelta in Krylo Manager (ui.language);
+    // s() va chiamata solo dopo l'inizializzazione di ui in onCreate.
+    private fun s(it: String, en: String) =
+        PluginStrings.translate(ui.language, it, en)
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_LONG).show()
 
@@ -86,10 +87,24 @@ class MainActivity : Activity() {
         handleIntent(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Tema/lingua/sfondo cambiati in Krylo mentre eravamo in
+        // background: ricrea per applicarli, ma mai perdendo
+        // modifiche non salvate.
+        if (::ui.isInitialized && KryloUi.appearanceChanged(this) && !dirty)
+            recreate()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (dirty) confirmDiscard { handleIntent(intent) } else handleIntent(intent)
+        if (KryloUi.appearanceChanged(this)) {
+            // recreate() riesegue onCreate con il nuovo intent
+            // (gia' impostato con setIntent), che lo gestisce.
+            if (dirty) confirmDiscard { recreate() } else recreate()
+        } else if (dirty) confirmDiscard { handleIntent(intent) }
+        else handleIntent(intent)
     }
 
     @Deprecated("onBackPressed")
