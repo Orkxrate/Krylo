@@ -12,6 +12,18 @@
       "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Image-Converter-1.0.1.apk",
       "versionCode": 2,
       "versionName": "1.0.1"
+    },
+    {
+      "apk": "Krylo-Text-Editor-1.0.0.apk",
+      "description": "Advanced text and code editor: find/replace, line numbers, stats, word wrap, undo/redo, light syntax highlighting. No permissions, no internet; save a copy to Download, original never overwritten silently.",
+      "id": "text-editor",
+      "name": "Krylo Text Editor",
+      "package": "it.spaziolibero.plugin.texteditor",
+      "sha256": "41cfb3ffb592c4bfc89f2c01932dde07176418ca2fa38dcc297bbd8d736b7a7a",
+      "size": 725825,
+      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Text-Editor-1.0.0.apk",
+      "versionCode": 1,
+      "versionName": "1.0.0"
     }
   ]
 }
