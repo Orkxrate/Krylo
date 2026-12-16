@@ -16,12 +16,39 @@ class FileShareProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
 
     private fun fileFor(uri: Uri): File {
-        val path = uri.path?.removePrefix("/") ?: throw FileNotFoundException("URI non valida")
-        return File(Environment.getExternalStorageDirectory(), path)
+        val path = uri.path ?: throw FileNotFoundException("URI non valida")
+        // URI nuove: percorso assoluto completo (memoria interna, USB/SD, cache)
+        val direct = File(path)
+        val f = if (direct.exists()) direct
+            // compatibilita' con URI vecchie relative alla memoria interna
+            else File(Environment.getExternalStorageDirectory(), path.removePrefix("/"))
+        // Sicurezza 1.4.5: i dati privati di Krylo Manager (chiave clone, firma,
+        // impostazioni) non escono mai dal provider, anche con URI artefatta.
+        val priv = context?.filesDir?.parentFile?.canonicalPath
+        val canon = try { f.canonicalPath } catch (e: Exception) { f.absolutePath }
+        if (priv != null && (canon == priv || canon.startsWith(priv + "/")) &&
+            !canon.startsWith((context?.cacheDir?.canonicalPath ?: "\u0000") + "/"))
+            throw FileNotFoundException("privato")
+        return f
     }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         val f = fileFor(uri)
+        // Scrittura solo con grant esplicito (es. fotocamera per lo scanner QR):
+        // il provider non e' exported, chi scrive ha ricevuto l'URI da Krylo Manager.
+        if (mode.contains("w") || mode.contains("+")) {
+            // Scrittura solo nella cache di Krylo Manager (foto scanner QR):
+            // un grant di lettura non deve diventare scrittura altrove.
+            val cache = context?.cacheDir?.canonicalPath
+            val canon = try { f.canonicalPath } catch (e: Exception) { f.absolutePath }
+            if (cache == null || !canon.startsWith(cache + "/"))
+                throw FileNotFoundException("scrittura non consentita")
+            f.parentFile?.mkdirs()
+            if (!f.exists()) f.createNewFile()
+            val m = ParcelFileDescriptor.MODE_READ_WRITE or
+                ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE
+            return ParcelFileDescriptor.open(f, m)
+        }
         if (!f.exists()) throw FileNotFoundException(f.absolutePath)
         return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
     }
@@ -43,11 +70,8 @@ class FileShareProvider : ContentProvider() {
     override fun update(uri: Uri, v: ContentValues?, s: String?, a: Array<out String>?): Int = 0
 
     companion object {
-        fun uriFor(authority: String, file: File): Uri {
-            val base = Environment.getExternalStorageDirectory().absolutePath
-            val rel = file.absolutePath.removePrefix(base).removePrefix("/")
-            return Uri.Builder().scheme("content").authority(authority)
-                .path(rel).build()
-        }
+        fun uriFor(authority: String, file: File): Uri =
+            Uri.Builder().scheme("content").authority(authority)
+                .path(file.absolutePath).build()
     }
 }
