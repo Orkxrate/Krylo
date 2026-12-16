@@ -20,9 +20,19 @@ is saved to Download.
 - APK: `Krylo-Image-Converter-1.0.1.apk`
 - SHA-256: `25982e1fb8f7f9848e1567ea48a6007b76a08b03ddf8319f4560a1926451d63a`
 
+### Krylo Text Editor 1.0.0
+Advanced text and code editor: line numbers, find/replace, stats,
+word wrap, undo/redo and light syntax highlighting. Open it from
+Krylo Manager (⋮ menu on a text/code file → “Open with Krylo Manager
+plugin”) or from the launcher. No permissions, no internet. “Save
+copy” goes to Download; the original is never overwritten silently.
+
+- Package: `it.spaziolibero.plugin.texteditor`
+- APK: `Krylo-Text-Editor-1.0.0.apk`
+- SHA-256: `41cfb3ffb592c4bfc89f2c01932dde07176418ca2fa38dcc297bbd8d736b7a7a`
+
 ## Planned (one at a time, after real-device testing)
-Advanced text editor, batch rename, audio extractor, folder backup,
-document scanner.
+Batch rename, audio extractor, folder backup, document scanner.
 
 ## Plugin contract
 A Krylo Manager plugin declares an exported activity with:
