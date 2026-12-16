@@ -34,6 +34,7 @@
         <package android:name="it.spaziolibero.plugin.batchrename" />
         <package android:name="it.spaziolibero.plugin.audioextractor" />
         <package android:name="it.spaziolibero.plugin.folderbackup" />
+        <package android:name="it.spaziolibero.plugin.documentscanner" />
     </queries>
 
     <application
