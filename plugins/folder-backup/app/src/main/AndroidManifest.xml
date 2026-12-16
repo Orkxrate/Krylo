@@ -4,6 +4,10 @@
     <!-- Nessun permesso, nessun internet: cartelle scelte col selettore
          di sistema (SAF), backup ZIP in Download via MediaStore,
          ripristino senza sovrascrittura. -->
+    <queries>
+        <provider android:authorities="it.spaziolibero.app.pluginsettings" />
+        <package android:name="it.spaziolibero.app" />
+    </queries>
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
