@@ -3,7 +3,7 @@
 Official Krylo Manager plugin (Step 6): document scanner.
 
 - Open from Krylo Manager (⋮ menu on an image → “Open with Krylo
-  Manager plugin”) or from the launcher.
+  Manager plugin”). No launcher icon: open it from Krylo Manager (Plugins in the bottom bar when installed, catalog or file menu) or with Open with/Share.
 - Scan with the system camera (full-resolution photo stored in the
   plugin cache through its own provider, no camera permission) or
   pick existing images with the system picker (multiple selection).
@@ -17,12 +17,12 @@ Official Krylo Manager plugin (Step 6): document scanner.
 - No permissions, no internet.
 - Coherent Krylo Manager Monet UI (header, rounded cards, pills),
   following the theme, language and background chosen in Krylo Manager,
-  including launcher starts, non-immersive window with correct system
+  including already-open plugin screens, non-immersive window with correct system
   insets (header never overlaps the status bar).
 
-Package: `it.spaziolibero.plugin.documentscanner` · Version 1.0.1
+Package: `it.spaziolibero.plugin.documentscanner` · Version 1.0.2
 Source: `app/src/main/java/it/spaziolibero/plugin/documentscanner/MainActivity.kt`
-APK: `Krylo-Document-Scanner-1.0.1.apk`
-SHA-256: `e8b3816f096920b0df86fffa547a62001f4fb89ebab976ba62b7925a78bdd37c`
+APK: `Krylo-Document-Scanner-1.0.2.apk`
+SHA-256: `9dc4bca710930caed35874dd9d2267f284e3871d643f1aba811605f8ec926a0b`
 
 Support: app.krylo@gmail.com
