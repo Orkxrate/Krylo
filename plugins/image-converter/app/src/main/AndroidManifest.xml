@@ -18,8 +18,22 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
             <!-- Contratto plugin Krylo Manager -->
+            <!-- Contratto Krylo: NESSUN <data>, altrimenti la query di
+                 discovery senza tipo non corrisponde e Krylo non vede
+                 il plugin installato (bug 1.0.0). -->
             <intent-filter android:label="Krylo Image Converter">
                 <action android:name="it.spaziolibero.app.action.PLUGIN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter android:label="Krylo Image Converter">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter android:label="Krylo Image Converter">
+                <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" />
             </intent-filter>
