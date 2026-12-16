@@ -75,7 +75,7 @@ original folder is never touched.
 - SHA-256: `18a4fd8682c067482015d490e0061eb3babfa81b67fa3c346dacbca255beb345`
 
 
-### Krylo Document Scanner 1.0.0
+### Krylo Document Scanner 1.0.1
 Scan documents with the system camera (full-resolution photo in the
 plugin cache, no camera permission) or from picked images. Multiple
 pages, rotate, delete page, and Original / Document / Gray /
@@ -84,8 +84,8 @@ Download; originals are never touched. No permissions, no internet.
 Honest limit: no OCR and no automatic edge detection/cropping.
 
 - Package: `it.spaziolibero.plugin.documentscanner`
-- APK: `Krylo-Document-Scanner-1.0.0.apk`
-- SHA-256: `01159feeb84f27ab6df113d9ab474b8a6cd996d96de36d533491b0f4e27314ce`
+- APK: `Krylo-Document-Scanner-1.0.1.apk`
+- SHA-256: `e8b3816f096920b0df86fffa547a62001f4fb89ebab976ba62b7925a78bdd37c`
 
 
 ## Plugin contract
