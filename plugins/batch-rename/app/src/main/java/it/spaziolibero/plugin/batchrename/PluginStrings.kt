@@ -306,5 +306,7 @@ object PluginStrings {
         return null
     }
 
-    private val PLACEHOLDER = Regex("\\{(\\d+)}")
+    // \\} escapata: su Android (ICU) una } non escapata e' PatternSyntaxException
+    // e faceva crashare il plugin all'avvio (ExceptionInInitializerError).
+    private val PLACEHOLDER = Regex("""\{(\d+)\}""")
 }
