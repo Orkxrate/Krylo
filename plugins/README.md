@@ -4,14 +4,14 @@ Official optional plugins for Krylo Manager. Each plugin is a separate
 APK: install only what you need, uninstall it whenever you want.
 Krylo Manager itself stays small and honest.
 
-All plugins use the same Monet UI as Krylo Manager: Krylo Manager header, rounded cards and narrow pills, in a non-immersive window with correct system insets (the header never overlaps the status bar). They follow the theme chosen in Krylo Manager (system/light/dark and background color): Krylo passes it when opening a plugin and the plugin remembers it for launcher starts. The in-app catalog compares the installed version with the official one and offers the update instead of just opening an old plugin.
+All plugins use the same Monet UI as Krylo Manager: Krylo Manager header, rounded cards and narrow pills, in a non-immersive window with correct system insets (the header never overlaps the status bar). They follow the theme, language and background chosen in Krylo Manager (system/light/dark, Italian/English/Spanish/French/German/Portuguese and background color), including launcher starts and already-open plugin screens. The in-app catalog compares the installed version with the official one and offers the update instead of just opening an old plugin.
 
 Download: [plugins-v1.0.0 release](https://github.com/Orkxrate/Krylo/releases/tag/plugins-v1.0.0)
 Machine-readable catalog: [`catalog.json`](catalog.json)
 
 ## Available
 
-### Krylo Image Converter 1.0.4
+### Krylo Image Converter 1.0.5
 Convert, resize (100/75/50/25%) and compress images to JPEG, PNG or
 WebP, with adjustable quality. Open it from Krylo Manager (⋮ menu on an
 image → “Open with Krylo Manager plugin”) or from the launcher.
@@ -19,10 +19,10 @@ No permissions, no internet. The original is never touched; the result
 is saved to Download.
 
 - Package: `it.spaziolibero.plugin.imageconverter`
-- APK: `Krylo-Image-Converter-1.0.4.apk`
-- SHA-256: `cb38e43fbe00ebe42defd2ba8def1e5720ddd99a06eeaf4248d9bf2366e9f8aa`
+- APK: `Krylo-Image-Converter-1.0.5.apk`
+- SHA-256: `91c00c6f717a1c5d0a7db7e9ecaadaac61b4bc3358c28909a2899f69b08f2f55`
 
-### Krylo Text Editor 1.0.3
+### Krylo Text Editor 1.0.4
 Advanced text and code editor: line numbers, find/replace, stats,
 word wrap, undo/redo and light syntax highlighting. Open it from
 Krylo Manager (⋮ menu on a text/code file → “Open with Krylo Manager
@@ -30,10 +30,10 @@ plugin”) or from the launcher. No permissions, no internet. “Save
 copy” goes to Download; the original is never overwritten silently.
 
 - Package: `it.spaziolibero.plugin.texteditor`
-- APK: `Krylo-Text-Editor-1.0.3.apk`
-- SHA-256: `d0d7cfa6dc0348f737ca113f2e65e616290d2d2459591eeaafdf09388a60f5b1`
+- APK: `Krylo-Text-Editor-1.0.4.apk`
+- SHA-256: `6134cdb8b24aa439d1a6cc89cfca6ef5b15a411a1729549f851d52de726f3a93`
 
-### Krylo Batch Rename 1.0.3
+### Krylo Batch Rename 1.0.4
 Batch rename files in a folder: find/replace, prefix/suffix and
 numbering, with mandatory preview. Colliding or unchanged names are
 skipped, never overwritten. Open it from Krylo Manager (⋮ menu on a
@@ -41,10 +41,10 @@ file → “Open with Krylo Manager plugin”, then confirm the folder in
 the system picker) or from the launcher. No permissions, no internet.
 
 - Package: `it.spaziolibero.plugin.batchrename`
-- APK: `Krylo-Batch-Rename-1.0.3.apk`
-- SHA-256: `170462a7f8e21c5517fe78ae7e158ac3e546462e30caf667c0de6d500af3ad8c`
+- APK: `Krylo-Batch-Rename-1.0.4.apk`
+- SHA-256: `f4ba85d5d7908878250e314eff631e022eaf3072b0ab3dfe676521867fdb0b91`
 
-### Krylo Audio Extractor 1.0.3
+### Krylo Audio Extractor 1.0.4
 Extract the audio track from a video: original track without
 re-encoding (AAC, AMR, Opus, Vorbis, FLAC) for identical quality, or
 AAC .m4a transcoding (96/128/192 kbps) for codecs that cannot be
@@ -56,11 +56,11 @@ launcher. No permissions, no internet. The result is verified
 original is never touched.
 
 - Package: `it.spaziolibero.plugin.audioextractor`
-- APK: `Krylo-Audio-Extractor-1.0.3.apk`
-- SHA-256: `1cb99173ece6b814bf3cd7d21c1c1d51e4e1221a9939fe6590a1a4294af568a8`
+- APK: `Krylo-Audio-Extractor-1.0.4.apk`
+- SHA-256: `e12c25332a4b449cbe9a57c3676ee709df2bd9124d9a47dc1fb8578cb1bbab35`
 
 
-### Krylo Folder Backup 1.0.1
+### Krylo Folder Backup 1.0.2
 Recursive folder backup to a verified ZIP in Download (compression
 fast / balanced / maximum, progress and cancel; entries and CRC
 verified before saving) and safe restore into a chosen folder:
@@ -71,8 +71,8 @@ picker) or from the launcher. No permissions, no internet; the
 original folder is never touched.
 
 - Package: `it.spaziolibero.plugin.folderbackup`
-- APK: `Krylo-Folder-Backup-1.0.1.apk`
-- SHA-256: `d4943ad4f6cd06ad0f6ffbc6942b9ab9f088507a01ead48f963e2bbbfbde9744`
+- APK: `Krylo-Folder-Backup-1.0.2.apk`
+- SHA-256: `18a4fd8682c067482015d490e0061eb3babfa81b67fa3c346dacbca255beb345`
 
 ## Planned (one at a time, after real-device testing)
 Document scanner.
@@ -86,7 +86,7 @@ A Krylo Manager plugin declares an exported activity with:
 
 Krylo Manager passes `krylo_version`, `krylo_current_dir`,
 `krylo_theme_mode` (`sistema`/`chiaro`/`scuro`), `krylo_theme_dark`,
-`krylo_bg_color` and, when a file is chosen, `krylo_file_path` plus
+`krylo_bg_color`, `krylo_language_mode`, `krylo_language` and, when a file is chosen, `krylo_file_path` plus
 a read-granted `content://` URI.
 
 Support: app.krylo@gmail.com
