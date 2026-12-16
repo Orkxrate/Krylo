@@ -63,14 +63,18 @@ class MainActivity : Activity() {
     private lateinit var cancelBtn: Button
     private val levelBtns = mutableMapOf<Int, Button>()
 
-    private val itLang get() = Locale.getDefault().language == "it"
-    private fun s(it: String, en: String) = if (itLang) it else en
+    // Lingua e aspetto seguono Krylo Manager (KryloUi li riceve
+    // dall'intent e li ricorda): s() e le dimensioni usano la
+    // lingua di Krylo, non quella del telefono. ui va creata prima
+    // di buildUi()/handleIntent() in onCreate, come sotto.
+    private fun s(it: String, en: String) =
+        PluginStrings.translate(ui.language, it, en)
     private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_LONG).show()
     private fun fmtSize(bytes: Long): String = when {
         bytes < 1024 -> "$bytes B"
-        bytes < 1024 * 1024 -> String.format(Locale.getDefault(), "%.1f KB", bytes / 1024.0)
-        bytes < 1024L * 1024 * 1024 -> String.format(Locale.getDefault(), "%.1f MB", bytes / 1048576.0)
-        else -> String.format(Locale.getDefault(), "%.2f GB", bytes / 1073741824.0)
+        bytes < 1024 * 1024 -> String.format(Locale(ui.language), "%.1f KB", bytes / 1024.0)
+        bytes < 1024L * 1024 * 1024 -> String.format(Locale(ui.language), "%.1f MB", bytes / 1048576.0)
+        else -> String.format(Locale(ui.language), "%.2f GB", bytes / 1073741824.0)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -80,10 +84,23 @@ class MainActivity : Activity() {
         handleIntent(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Tema/lingua/sfondo cambiati in Krylo mentre eravamo in
+        // background: ricrea con il nuovo aspetto. Mai durante un
+        // backup/ripristino in corso.
+        if (KryloUi.appearanceChanged(this) && !busy) recreate()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIntent(intent)
+        // Nuovo intent da Krylo con aspetto cambiato: ricrea (la
+        // nuova istanza rilegge intent e tema in onCreate). Se un
+        // lavoro e' in corso non si ricrea e l'intent si gestisce
+        // come prima, senza interrompere backup/ripristino.
+        if (KryloUi.appearanceChanged(this) && !busy) recreate()
+        else handleIntent(intent)
     }
 
     private fun handleIntent(intent: Intent?) {
