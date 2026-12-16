@@ -36,6 +36,18 @@
       "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Batch-Rename-1.0.0.apk",
       "versionCode": 1,
       "versionName": "1.0.0"
+    },
+    {
+      "apk": "Krylo-Audio-Extractor-1.0.0.apk",
+      "description": "Extract audio from video: original track without re-encoding (AAC/AMR/Opus/Vorbis/FLAC) or AAC .m4a transcode for other codecs. Multiple audio tracks supported. No permissions, no internet; result verified and saved to Download.",
+      "id": "audio-extractor",
+      "name": "Krylo Audio Extractor",
+      "package": "it.spaziolibero.plugin.audioextractor",
+      "sha256": "f738b27e1c048b833be079ec92a65b5a7c7329577426704d5bf9b095b27dfc07",
+      "size": 746305,
+      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Audio-Extractor-1.0.0.apk",
+      "versionCode": 1,
+      "versionName": "1.0.0"
     }
   ]
 }
