@@ -18,7 +18,7 @@ Honest file manager and cleaner for Android. No ads, no tracking. In the public 
 Optional official plugins are separate APKs, downloadable from the
 [plugins-v1.0.0 release](https://github.com/Orkxrate/Krylo/releases/tag/plugins-v1.0.0)
 and listed in [`plugins/`](plugins/README.md) with a machine-readable
-[`plugins/catalog.json`](plugins/catalog.json). First plugin: Krylo Image
+[`plugins/catalog.json`](plugins/catalog.json). Plugins: Krylo Image Converter and Krylo Text Editor. First plugin: Krylo Image
 Converter (convert/resize/compress JPEG/PNG/WebP, no permissions).
 
 ## Channels
