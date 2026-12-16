@@ -72,10 +72,15 @@ class MainActivity : Activity() {
 
     private fun handleIntent(intent: Intent?) {
         val path = intent?.getStringExtra("krylo_file_path")
-        val data = intent?.data
+        @Suppress("DEPRECATION")
+        val stream = intent?.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+        val data = intent?.data ?: stream
+        // URI content con grant prima del percorso: il plugin non ha
+        // permessi storage, File(path) puo' esistere ma non essere
+        // leggibile. Il percorso resta fallback.
         when {
-            !path.isNullOrEmpty() && File(path).exists() -> loadImage(null, path)
             data != null -> loadImage(data, null)
+            !path.isNullOrEmpty() && File(path).exists() -> loadImage(null, path)
         }
     }
 
