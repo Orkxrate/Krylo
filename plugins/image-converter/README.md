@@ -9,5 +9,5 @@ images to JPEG/PNG/WebP.
 - Original never touched; result saved to Download via MediaStore
 - No permissions, no internet, no ads, no tracking
 
-Package: `it.spaziolibero.plugin.imageconverter` · Version 1.0.0
+Package: `it.spaziolibero.plugin.imageconverter` · Version 1.0.1
 Source: `app/src/main/java/it/spaziolibero/plugin/imageconverter/MainActivity.kt`
