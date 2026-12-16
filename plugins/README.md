@@ -41,8 +41,8 @@ file → “Open with Krylo Manager plugin”, then confirm the folder in
 the system picker) or from the launcher. No permissions, no internet.
 
 - Package: `it.spaziolibero.plugin.batchrename`
-- APK: `Krylo-Batch-Rename-1.0.4.apk`
-- SHA-256: `f4ba85d5d7908878250e314eff631e022eaf3072b0ab3dfe676521867fdb0b91`
+- APK: `Krylo-Batch-Rename-1.0.5.apk`
+- SHA-256: `fd3a2425ce5a1681eb0d081eed75c75551947c729cc5f78931947aac38a8f99f`
 
 ### Krylo Audio Extractor 1.0.4
 Extract the audio track from a video: original track without
