@@ -8753,9 +8753,9 @@ class MainActivity : Activity() {
         OfficialPlugin("plugin_official_scanner", "plugin_official_scanner_sub",
             "it.spaziolibero.plugin.documentscanner",
             "it.spaziolibero.plugin.documentscanner.MainActivity",
-            "Krylo-Document-Scanner-1.0.0.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Document-Scanner-1.0.0.apk",
-            "01159feeb84f27ab6df113d9ab474b8a6cd996d96de36d533491b0f4e27314ce", "1.0.0", 1)
+            "Krylo-Document-Scanner-1.0.1.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Document-Scanner-1.0.1.apk",
+            "e8b3816f096920b0df86fffa547a62001f4fb89ebab976ba62b7925a78bdd37c", "1.0.1", 2)
     )
     private fun showPluginCatalog() {
         val states = officialPlugins.associate { it.pkg to officialPluginState(it) }
