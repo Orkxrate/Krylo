@@ -3,7 +3,7 @@
 Official Krylo Manager plugin (Step 4): extract audio from video.
 
 - Open from Krylo Manager (⋮ menu on a video → “Open with Krylo
-  Manager plugin”) or from the launcher.
+  Manager plugin”). No launcher icon: open it from Krylo Manager (Plugins in the bottom bar when installed, catalog or file menu) or with Open with/Share.
 - **Original (no re-encode)**: the audio track is remuxed as-is,
   identical quality, for AAC (.m4a), AMR (.3gp), Opus/Vorbis/FLAC
   (.ogg). 
@@ -17,11 +17,11 @@ Official Krylo Manager plugin (Step 4): extract audio from video.
   The original video is never touched.
 - No permissions, no internet.
 
-- Coherent Krylo Manager Monet UI (header, rounded cards, pills), following the theme, language and background chosen in Krylo Manager, including launcher starts, non-immersive window with correct system insets (header never overlaps the status bar).
+- Coherent Krylo Manager Monet UI (header, rounded cards, pills), following the theme, language and background chosen in Krylo Manager, including already-open plugin screens, non-immersive window with correct system insets (header never overlaps the status bar).
 
-Package: `it.spaziolibero.plugin.audioextractor` · Version 1.0.4
+Package: `it.spaziolibero.plugin.audioextractor` · Version 1.0.5
 Source: `app/src/main/java/it/spaziolibero/plugin/audioextractor/MainActivity.kt`
-APK: `Krylo-Audio-Extractor-1.0.4.apk`
-SHA-256: `e12c25332a4b449cbe9a57c3676ee709df2bd9124d9a47dc1fb8578cb1bbab35`
+APK: `Krylo-Audio-Extractor-1.0.5.apk`
+SHA-256: `d06a0839650f2c373af93ce22b860526394951121aabf42dbaee54c885666bd1`
 
 Support: app.krylo@gmail.com
