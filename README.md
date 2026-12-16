@@ -1,4 +1,4 @@
-# Krylo
+# Krylo Manager
 
 Honest file manager and cleaner for Android. No ads, no tracking, no internet permission.
 
@@ -10,7 +10,8 @@ Honest file manager and cleaner for Android. No ads, no tracking, no internet pe
 - Restorable trash with copy-verify-delete
 - Material You (Monet) colors, light/dark/system theme
 - 6 languages: English, Italian, Spanish, French, German, Portuguese
-- Internal viewers for images, text and audio
+- Internal viewers for images, text, audio and PDF
+- PDF annotations (highlight, underline, ink, free text, sticky notes) saved as native PDF annotations on a copy, preserving selectable text, links and forms
 - Root support for Android/data and Android/obb (optional)
 
 ## Channels
@@ -21,3 +22,6 @@ Honest file manager and cleaner for Android. No ads, no tracking, no internet pe
 Bug reports and support: app.krylo@gmail.com
 
 Your files stay on your device.
+
+## Third-party
+PDF editing uses PDFBox Android 2.0.27.0 (Apache License 2.0, see `libs/LICENSE-Apache-2.0.txt`). QR decoding uses ZXing core (Apache License 2.0).
