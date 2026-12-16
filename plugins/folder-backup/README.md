@@ -17,13 +17,15 @@ safe restore.
 - No permissions, no internet: folder access is only the grant you
   give in the system picker.
 
-- Coherent Krylo Manager Monet UI (light/dark system colors, header,
-  rounded cards, pills), non-immersive window with correct system
-  insets (header never overlaps the status bar).
+- Coherent Krylo Manager Monet UI (header, rounded cards, pills),
+  following the theme chosen in Krylo Manager (system/light/dark
+  and background, remembered for launcher starts), non-immersive
+  window with correct system insets (header never overlaps the
+  status bar).
 
-Package: `it.spaziolibero.plugin.folderbackup` · Version 1.0.0
+Package: `it.spaziolibero.plugin.folderbackup` · Version 1.0.1
 Source: `app/src/main/java/it/spaziolibero/plugin/folderbackup/MainActivity.kt`
-APK: `Krylo-Folder-Backup-1.0.0.apk`
-SHA-256: `2b55b7f47aed4c63ee57d09e1c7291c61c7b6398fb48fa044011e5967e0da06c`
+APK: `Krylo-Folder-Backup-1.0.1.apk`
+SHA-256: `d4943ad4f6cd06ad0f6ffbc6942b9ab9f088507a01ead48f963e2bbbfbde9744`
 
 Support: app.krylo@gmail.com

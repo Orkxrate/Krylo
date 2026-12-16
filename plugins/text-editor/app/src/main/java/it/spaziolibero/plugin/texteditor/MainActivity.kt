@@ -204,7 +204,7 @@ private fun label(text: String, size: Float = 15f, color: Int? = null, bold: Boo
             "Salva copia va sempre in Download. Salva sull'originale chiede conferma e funziona solo se il file è scrivibile; da Krylo il grant è di sola lettura, quindi usa Salva copia.",
             "Save copy always goes to Download. Saving over the original asks first and only works if the file is writable; from Krylo the grant is read-only, so use Save copy."),
             12f, ui.muted))
-        setContentView(root)
+        setContentView(ui.content(root))
         refreshHeader()
     }
 

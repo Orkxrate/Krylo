@@ -4,6 +4,8 @@
         <item name="android:windowBackground">#141210</item>
         <item name="android:statusBarColor">#141210</item>
         <item name="android:navigationBarColor">#141210</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:windowLightStatusBar">false</item>
         <item name="android:fontFamily">sans</item>
     </style>
 </resources>

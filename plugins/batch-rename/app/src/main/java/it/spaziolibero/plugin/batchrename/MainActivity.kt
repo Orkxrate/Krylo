@@ -132,7 +132,7 @@ private fun label(text: String, size: Float = 15f, color: Int? = null, bold: Boo
             "Estensione conservata. Nomi in collisione o invariati vengono saltati, mai sovrascritti. Nessuna rinomina senza conferma.",
             "Extension is kept. Colliding or unchanged names are skipped, never overwritten. Nothing is renamed without confirmation."),
             12f, ui.muted))
-        setContentView(root)
+        setContentView(ui.content(root))
     }
 
         private fun pickFolder() {

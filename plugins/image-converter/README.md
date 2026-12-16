@@ -9,10 +9,9 @@ images to JPEG/PNG/WebP.
 - Original never touched; result saved to Download via MediaStore
 - No permissions, no internet, no ads, no tracking
 
-- Coherent Krylo Manager Monet UI (light/dark system colors, header, rounded cards, pills), non-immersive window
-with correct system insets (header never overlaps the status bar).
+- Coherent Krylo Manager Monet UI (header, rounded cards, pills), following the theme chosen in Krylo Manager (system/light/dark and background, remembered for launcher starts), non-immersive window with correct system insets (header never overlaps the status bar).
 
-Package: `it.spaziolibero.plugin.imageconverter` · Version 1.0.3
+Package: `it.spaziolibero.plugin.imageconverter` · Version 1.0.4
 Source: `app/src/main/java/it/spaziolibero/plugin/imageconverter/MainActivity.kt`
-APK: `Krylo-Image-Converter-1.0.3.apk`
-SHA-256: `edf18653becefc6adca11edc2187e8e1eb9269ecd283eb6bfc9f7c0f72decd43`
+APK: `Krylo-Image-Converter-1.0.4.apk`
+SHA-256: `cb38e43fbe00ebe42defd2ba8def1e5720ddd99a06eeaf4248d9bf2366e9f8aa`

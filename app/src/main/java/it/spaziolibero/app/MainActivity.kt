@@ -397,6 +397,7 @@ class MainActivity : Activity() {
     private fun appLocale(): Locale = Locale(langCode())
     private fun t(key: String): String {
         val lang = langCode()
+        (STRINGS35[lang]?.get(key) ?: STRINGS35["en"]?.get(key))?.let { return it }
         (STRINGS34[lang]?.get(key) ?: STRINGS34["en"]?.get(key))?.let { return it }
         (STRINGS33[lang]?.get(key) ?: STRINGS33["en"]?.get(key))?.let { return it }
         (STRINGS32[lang]?.get(key) ?: STRINGS32["en"]?.get(key))?.let { return it }
@@ -447,6 +448,20 @@ class MainActivity : Activity() {
         // catalogo ufficiale GitHub (stessa release plugins-v1.0.0) +
         // fix inset plugin: finestra non full immersive in tutti i
         // 5 plugin, header non piu' accavallato alla status bar.
+        // 1.6.19 canary interna: catalogo plugin confronta la
+        // versione installata con quella ufficiale e propone
+        // l'aggiornamento (prima diceva "Installato: apri" anche con
+        // plugin vecchi, quindi il fix inset non arrivava mai);
+        // tema scelto in Krylo (sistema/chiaro/scuro + sfondo)
+        // passato ai plugin nell'intent e ricordato da loro.
+        private val STRINGS35: Map<String, Map<String, String>> = mapOf(
+            "it" to mapOf("plugin_update_available" to "Aggiornamento disponibile: %1\$s \u2192 %2\$s, tocca per aggiornare"),
+            "en" to mapOf("plugin_update_available" to "Update available: %1\$s \u2192 %2\$s, tap to update"),
+            "es" to mapOf("plugin_update_available" to "Actualización disponible: %1\$s \u2192 %2\$s, toca para actualizar"),
+            "fr" to mapOf("plugin_update_available" to "Mise à jour disponible : %1\$s \u2192 %2\$s, touchez pour mettre à jour"),
+            "de" to mapOf("plugin_update_available" to "Update verfügbar: %1\$s \u2192 %2\$s, tippen zum Aktualisieren"),
+            "pt" to mapOf("plugin_update_available" to "Atualização disponível: %1\$s \u2192 %2\$s, toque para atualizar")
+        )
         private val STRINGS34: Map<String, Map<String, String>> = mapOf(
             "it" to mapOf("plugin_official_backup" to "Backup cartelle", "plugin_official_backup_sub" to "ZIP ricorsivo in Download con verifica, ripristino senza sovrascrivere"),
             "en" to mapOf("plugin_official_backup" to "Folder backup", "plugin_official_backup_sub" to "Recursive ZIP to Download with verification, restore without overwriting"),
@@ -8655,14 +8670,22 @@ class MainActivity : Activity() {
         }
         return found.values.sortedBy { it.label.lowercase(Locale.ROOT) }
     }
-    private fun officialPluginInstalled(op: OfficialPlugin): KryloPlugin? {
-        kryloPlugins().firstOrNull { it.pkg == op.pkg }?.let { return it }
-        // Fallback diretto: anche se la discovery intent fallisse su una
-        // ROM, il catalogo deve riconoscere il pacchetto ufficiale.
+    private data class OfficialPluginState(val plugin: KryloPlugin,
+        val versionName: String, val versionCode: Long)
+    private fun officialPluginState(op: OfficialPlugin): OfficialPluginState? {
+        // Versione REALE installata: senza confronto col catalogo,
+        // un plugin vecchio risultava "Installato: apri" per sempre
+        // e gli aggiornamenti (es. fix status bar) non arrivavano.
         return try {
             val info = packageManager.getPackageInfo(op.pkg, 0)
             if (info.applicationInfo?.enabled == false) null
-            else KryloPlugin(t(op.nameKey), op.pkg, op.activity, t(op.subKey))
+            else {
+                val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode
+                    else @Suppress("DEPRECATION") info.versionCode.toLong()
+                val plugin = kryloPlugins().firstOrNull { it.pkg == op.pkg }
+                    ?: KryloPlugin(t(op.nameKey), op.pkg, op.activity, t(op.subKey))
+                OfficialPluginState(plugin, info.versionName ?: "?", code)
+            }
         } catch (e: Exception) { null }
     }
     private fun showPlugins(file: File? = null) {
@@ -8683,50 +8706,57 @@ class MainActivity : Activity() {
     // note NON c'e' la riga "versionCode:" che legge l'update checker,
     // quindi non viene mai proposta come aggiornamento dell'app.
     private data class OfficialPlugin(val nameKey: String, val subKey: String,
-        val pkg: String, val activity: String, val apkName: String, val url: String, val sha256: String)
+        val pkg: String, val activity: String, val apkName: String, val url: String,
+        val sha256: String, val versionName: String, val versionCode: Long)
     private val officialPlugins = listOf(
         OfficialPlugin("plugin_official_image", "plugin_official_image_sub",
             "it.spaziolibero.plugin.imageconverter",
             "it.spaziolibero.plugin.imageconverter.MainActivity",
-            "Krylo-Image-Converter-1.0.3.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Image-Converter-1.0.3.apk",
-            "edf18653becefc6adca11edc2187e8e1eb9269ecd283eb6bfc9f7c0f72decd43"),
+            "Krylo-Image-Converter-1.0.4.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Image-Converter-1.0.4.apk",
+            "cb38e43fbe00ebe42defd2ba8def1e5720ddd99a06eeaf4248d9bf2366e9f8aa", "1.0.4", 5),
         OfficialPlugin("plugin_official_text", "plugin_official_text_sub",
             "it.spaziolibero.plugin.texteditor",
             "it.spaziolibero.plugin.texteditor.MainActivity",
-            "Krylo-Text-Editor-1.0.2.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Text-Editor-1.0.2.apk",
-            "e5b2f616df6039723b476086e5264d0a577ccbe86034f16852cdd35bf9c4d15c"),
+            "Krylo-Text-Editor-1.0.3.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Text-Editor-1.0.3.apk",
+            "d0d7cfa6dc0348f737ca113f2e65e616290d2d2459591eeaafdf09388a60f5b1", "1.0.3", 4),
         OfficialPlugin("plugin_official_rename", "plugin_official_rename_sub",
             "it.spaziolibero.plugin.batchrename",
             "it.spaziolibero.plugin.batchrename.MainActivity",
-            "Krylo-Batch-Rename-1.0.2.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Batch-Rename-1.0.2.apk",
-            "c47d761d95a1035afb0764cad7f920a0225e79ae679ed53ffd39bc852ffc4c8e"),
+            "Krylo-Batch-Rename-1.0.3.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Batch-Rename-1.0.3.apk",
+            "170462a7f8e21c5517fe78ae7e158ac3e546462e30caf667c0de6d500af3ad8c", "1.0.3", 4),
         OfficialPlugin("plugin_official_audio", "plugin_official_audio_sub",
             "it.spaziolibero.plugin.audioextractor",
             "it.spaziolibero.plugin.audioextractor.MainActivity",
-            "Krylo-Audio-Extractor-1.0.2.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Audio-Extractor-1.0.2.apk",
-            "59a9baed8de17e5bd7792feeafd3b073cd6b7f41e2f4c7b4874944393e9c9135"),
+            "Krylo-Audio-Extractor-1.0.3.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Audio-Extractor-1.0.3.apk",
+            "1cb99173ece6b814bf3cd7d21c1c1d51e4e1221a9939fe6590a1a4294af568a8", "1.0.3", 4),
         OfficialPlugin("plugin_official_backup", "plugin_official_backup_sub",
             "it.spaziolibero.plugin.folderbackup",
             "it.spaziolibero.plugin.folderbackup.MainActivity",
-            "Krylo-Folder-Backup-1.0.0.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Folder-Backup-1.0.0.apk",
-            "2b55b7f47aed4c63ee57d09e1c7291c61c7b6398fb48fa044011e5967e0da06c")
+            "Krylo-Folder-Backup-1.0.1.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Folder-Backup-1.0.1.apk",
+            "d4943ad4f6cd06ad0f6ffbc6942b9ab9f088507a01ead48f963e2bbbfbde9744", "1.0.1", 2)
     )
     private fun showPluginCatalog() {
-        val installed = officialPlugins.associate { it.pkg to officialPluginInstalled(it) }
+        val states = officialPlugins.associate { it.pkg to officialPluginState(it) }
         val items = officialPlugins.map { op ->
-            t(op.nameKey) + "\n" + t(op.subKey) + "\n" +
-                if (installed[op.pkg] != null) t("plugin_installed_open")
-                else t("plugin_not_installed")
+            val st = states[op.pkg]
+            t(op.nameKey) + " " + op.versionName + "\n" + t(op.subKey) + "\n" + when {
+                st == null -> t("plugin_not_installed")
+                st.versionCode < op.versionCode -> String.format(Locale.ROOT,
+                    t("plugin_update_available"), st.versionName, op.versionName)
+                else -> t("plugin_installed_open") + " \u00b7 v" + st.versionName
+            }
         }
         sheetMenu(t("plugin_catalog"), items) { w ->
             val op = officialPlugins[w]
-            val inst = officialPluginInstalled(op)
-            if (inst != null) openPlugin(inst) else downloadOfficialPlugin(op)
+            val st = officialPluginState(op)
+            // Vecchio = aggiorna; aggiornato = apri; assente = scarica.
+            if (st != null && st.versionCode >= op.versionCode) openPlugin(st.plugin)
+            else downloadOfficialPlugin(op)
         }
     }
     private fun downloadOfficialPlugin(op: OfficialPlugin) {
@@ -8746,8 +8776,12 @@ class MainActivity : Activity() {
                 conn.disconnect()
                 val sha = UpdateLogic.sha256Hex(dest)
                 val info = packageManager.getPackageArchiveInfo(dest.absolutePath, 0)
+                val archiveCode = if (info == null) -1L
+                    else if (Build.VERSION.SDK_INT >= 28) info.longVersionCode
+                    else @Suppress("DEPRECATION") info.versionCode.toLong()
                 ok = sha.equals(op.sha256, ignoreCase = true) &&
-                    info != null && info.packageName == op.pkg
+                    info != null && info.packageName == op.pkg &&
+                    archiveCode == op.versionCode
                 if (!ok) dest.delete()
             } catch (e: Exception) { ok = false }
             runOnUiThread {
@@ -8777,6 +8811,12 @@ class MainActivity : Activity() {
                 addCategory(Intent.CATEGORY_DEFAULT)
                 putExtra("krylo_version", installedVersionName())
                 putExtra("krylo_current_dir", currentDir.absolutePath)
+                // Tema scelto in Krylo: il plugin lo applica e lo
+                // ricorda anche per l'avvio autonomo dal launcher.
+                putExtra("krylo_theme_mode", themeMode)
+                putExtra("krylo_theme_dark", dark)
+                putExtra("krylo_bg_color",
+                    prefs.getString("bg_color", "predefinito") ?: "predefinito")
                 if (file != null) {
                     val uri = FileShareProvider.uriFor("$packageName.fileprovider", file)
                     putExtra("krylo_file_path", file.absolutePath)

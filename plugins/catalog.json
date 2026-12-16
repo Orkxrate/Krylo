@@ -2,64 +2,64 @@
   "catalogVersion": 1,
   "plugins": [
     {
-      "apk": "Krylo-Image-Converter-1.0.3.apk",
-      "description": "Convert, resize and compress images (JPEG/PNG/WebP). No permissions, no internet; results go to Download. Coherent Krylo Manager Monet UI, non-immersive window with correct system insets.",
+      "apk": "Krylo-Image-Converter-1.0.4.apk",
+      "description": "Convert, resize and compress images (JPEG/PNG/WebP). No permissions, no internet; results go to Download. Coherent Krylo Manager Monet UI following the theme chosen in Krylo (system/light/dark and background), non-immersive window with correct system insets.",
       "id": "image-converter",
       "name": "Krylo Image Converter",
       "package": "it.spaziolibero.plugin.imageconverter",
-      "sha256": "edf18653becefc6adca11edc2187e8e1eb9269ecd283eb6bfc9f7c0f72decd43",
-      "size": 829366,
-      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Image-Converter-1.0.3.apk",
+      "sha256": "cb38e43fbe00ebe42defd2ba8def1e5720ddd99a06eeaf4248d9bf2366e9f8aa",
+      "size": 833462,
+      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Image-Converter-1.0.4.apk",
+      "versionCode": 5,
+      "versionName": "1.0.4"
+    },
+    {
+      "apk": "Krylo-Text-Editor-1.0.3.apk",
+      "description": "Advanced text and code editor: find/replace, line numbers, stats, word wrap, undo/redo, light syntax highlighting. No permissions, no internet; save a copy to Download, original never overwritten silently. Coherent Krylo Manager Monet UI following the theme chosen in Krylo (system/light/dark and background), non-immersive window with correct system insets.",
+      "id": "text-editor",
+      "name": "Krylo Text Editor",
+      "package": "it.spaziolibero.plugin.texteditor",
+      "sha256": "d0d7cfa6dc0348f737ca113f2e65e616290d2d2459591eeaafdf09388a60f5b1",
+      "size": 833462,
+      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Text-Editor-1.0.3.apk",
       "versionCode": 4,
       "versionName": "1.0.3"
     },
     {
-      "apk": "Krylo-Text-Editor-1.0.2.apk",
-      "description": "Advanced text and code editor: find/replace, line numbers, stats, word wrap, undo/redo, light syntax highlighting. No permissions, no internet; save a copy to Download, original never overwritten silently. Coherent Krylo Manager Monet UI, non-immersive window with correct system insets.",
-      "id": "text-editor",
-      "name": "Krylo Text Editor",
-      "package": "it.spaziolibero.plugin.texteditor",
-      "sha256": "e5b2f616df6039723b476086e5264d0a577ccbe86034f16852cdd35bf9c4d15c",
-      "size": 833462,
-      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Text-Editor-1.0.2.apk",
-      "versionCode": 3,
-      "versionName": "1.0.2"
-    },
-    {
-      "apk": "Krylo-Batch-Rename-1.0.2.apk",
-      "description": "Batch rename files in a folder: find/replace, prefix/suffix, numbering, mandatory preview, collisions skipped. No permissions, no internet; folder chosen with the system picker. Coherent Krylo Manager Monet UI, non-immersive window with correct system insets.",
+      "apk": "Krylo-Batch-Rename-1.0.3.apk",
+      "description": "Batch rename files in a folder: find/replace, prefix/suffix, numbering, mandatory preview, collisions skipped. No permissions, no internet; folder chosen with the system picker. Coherent Krylo Manager Monet UI following the theme chosen in Krylo (system/light/dark and background), non-immersive window with correct system insets.",
       "id": "batch-rename",
       "name": "Krylo Batch Rename",
       "package": "it.spaziolibero.plugin.batchrename",
-      "sha256": "c47d761d95a1035afb0764cad7f920a0225e79ae679ed53ffd39bc852ffc4c8e",
-      "size": 829366,
-      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Batch-Rename-1.0.2.apk",
-      "versionCode": 3,
-      "versionName": "1.0.2"
+      "sha256": "170462a7f8e21c5517fe78ae7e158ac3e546462e30caf667c0de6d500af3ad8c",
+      "size": 833462,
+      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Batch-Rename-1.0.3.apk",
+      "versionCode": 4,
+      "versionName": "1.0.3"
     },
     {
-      "apk": "Krylo-Audio-Extractor-1.0.2.apk",
-      "description": "Extract audio from video: original track without re-encoding (AAC/AMR/Opus/Vorbis/FLAC) or AAC .m4a transcode for other codecs. Multiple audio tracks supported. No permissions, no internet; result verified and saved to Download. Coherent Krylo Manager Monet UI, non-immersive window with correct system insets.",
+      "apk": "Krylo-Audio-Extractor-1.0.3.apk",
+      "description": "Extract audio from video: original track without re-encoding (AAC/AMR/Opus/Vorbis/FLAC) or AAC .m4a transcode for other codecs. Multiple audio tracks supported. No permissions, no internet; result verified and saved to Download. Coherent Krylo Manager Monet UI following the theme chosen in Krylo (system/light/dark and background), non-immersive window with correct system insets.",
       "id": "audio-extractor",
       "name": "Krylo Audio Extractor",
       "package": "it.spaziolibero.plugin.audioextractor",
-      "sha256": "59a9baed8de17e5bd7792feeafd3b073cd6b7f41e2f4c7b4874944393e9c9135",
+      "sha256": "1cb99173ece6b814bf3cd7d21c1c1d51e4e1221a9939fe6590a1a4294af568a8",
       "size": 837558,
-      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Audio-Extractor-1.0.2.apk",
-      "versionCode": 3,
-      "versionName": "1.0.2"
+      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Audio-Extractor-1.0.3.apk",
+      "versionCode": 4,
+      "versionName": "1.0.3"
     },
     {
-      "apk": "Krylo-Folder-Backup-1.0.0.apk",
-      "description": "Recursive folder backup to a verified ZIP in Download (fast/balanced/maximum compression, progress and cancel) and safe restore into a chosen folder: existing files are skipped, never overwritten, unsafe paths rejected. No permissions, no internet; folders chosen with the system picker. Coherent Krylo Manager Monet UI, non-immersive window with correct system insets.",
+      "apk": "Krylo-Folder-Backup-1.0.1.apk",
+      "description": "Recursive folder backup to a verified ZIP in Download (fast/balanced/maximum compression, progress and cancel) and safe restore into a chosen folder: existing files are skipped, never overwritten, unsafe paths rejected. No permissions, no internet; folders chosen with the system picker. Coherent Krylo Manager Monet UI following the theme chosen in Krylo (system/light/dark and background), non-immersive window with correct system insets.",
       "id": "folder-backup",
       "name": "Krylo Folder Backup",
       "package": "it.spaziolibero.plugin.folderbackup",
-      "sha256": "2b55b7f47aed4c63ee57d09e1c7291c61c7b6398fb48fa044011e5967e0da06c",
-      "size": 759734,
-      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Folder-Backup-1.0.0.apk",
-      "versionCode": 1,
-      "versionName": "1.0.0"
+      "sha256": "d4943ad4f6cd06ad0f6ffbc6942b9ab9f088507a01ead48f963e2bbbfbde9744",
+      "size": 763830,
+      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Folder-Backup-1.0.1.apk",
+      "versionCode": 2,
+      "versionName": "1.0.1"
     }
   ]
 }

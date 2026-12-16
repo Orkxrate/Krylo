@@ -2,6 +2,7 @@ package it.spaziolibero.plugin.imageconverter
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -12,9 +13,12 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.FrameLayout
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -27,6 +31,9 @@ import android.widget.TextView
  * palette Monet (Material You) chiaro/scuro di sistema dell'app
  * principale, header "Krylo Manager", schede arrotondate, pills
  * strette, pulsanti a pillola, press feedback, feedback aptico, finestra non immersive con inset corretti.
+ * Tema scelto in Krylo Manager (sistema/chiaro/scuro + sfondo Monet
+ * o personalizzato) ricevuto via intent e ricordato per l'avvio
+ * autonomo dal launcher.
  * Prima ogni plugin aveva fondo scuro fisso e controlli di sistema:
  * generico e scollegato da Krylo, anche in tema chiaro.
  */
@@ -39,11 +46,32 @@ class KryloUi(private val a: Activity) {
     var line = Color.parseColor("#E7E0D2"); private set
     var accentSoft = Color.parseColor("#F5ECD7"); private set
     var dark = false; private set
+    var themeMode = "sistema"; private set
 
     init {
-        dark = (a.resources.configuration.uiMode and
+        val systemDark = (a.resources.configuration.uiMode and
             android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
+        // Tema Krylo: l'app principale passa la scelta (sistema/
+        // chiaro/scuro + colore sfondo) nell'intent del contratto
+        // plugin. La ricordiamo nelle preferenze del plugin cosi'
+        // anche l'avvio autonomo dal launcher resta coerente con
+        // Krylo, invece di seguire sempre e solo il sistema.
+        val themePrefs = a.getSharedPreferences("krylo_theme", Context.MODE_PRIVATE)
+        val extraMode = a.intent?.getStringExtra("krylo_theme_mode")
+        if (extraMode == "sistema" || extraMode == "chiaro" || extraMode == "scuro") {
+            themePrefs.edit()
+                .putString("mode", extraMode)
+                .putString("bg_color",
+                    a.intent?.getStringExtra("krylo_bg_color") ?: "predefinito")
+                .apply()
+        }
+        themeMode = themePrefs.getString("mode", "sistema") ?: "sistema"
+        dark = when (themeMode) {
+            "scuro" -> true
+            "chiaro" -> false
+            else -> systemDark
+        }
         fun monet(id: Int): Int? = if (Build.VERSION.SDK_INT >= 31) try {
             a.getColor(id)
         } catch (e: Exception) { null } else null
@@ -70,11 +98,30 @@ class KryloUi(private val a: Activity) {
             accentSoft = monetSoft ?: Color.parseColor("#F5ECD7")
             accent = monetAccent ?: Color.parseColor("#B8860B")
         }
+        // Sfondo personalizzato scelto in Krylo (stessa mappa
+        // dell'app principale); predefinito = Monet di sistema.
+        bgOverride(themePrefs.getString("bg_color", "predefinito"))?.let { cream = it }
         try {
+            // Tema esplicito chiaro/scuro: il tema XML di sistema
+            // (values/values-night) non basta quando Krylo forza
+            // l'opposto del telefono.
+            a.setTheme(if (dark) R.style.Theme_KryloPlugin_Dark
+                else R.style.Theme_KryloPlugin_Light)
             // Finestra NON full immersive: niente layout sotto status
-            // bar/navigation bar (prima header accavallato all'orologio).
-            // Barre colorate come lo sfondo, contenuto sotto le barre,
-            // inset di sistema applicati in rootLayout()/scroll().
+            // bar/navigation bar (header accavallato all'orologio).
+            // Decor che si adatta alle barre di sistema, flag di
+            // layout fullscreen rimossi, barre colorate come lo
+            // sfondo; in piu' gli inset veri sul contenitore radice
+            // (content()/scroll()) proteggono su ROM edge-to-edge.
+            if (Build.VERSION.SDK_INT >= 30)
+                a.window.setDecorFitsSystemWindows(true)
+            a.window.addFlags(
+                WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+            a.window.clearFlags(
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or
+                WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION)
             a.window.setBackgroundDrawable(ColorDrawable(cream))
             a.window.statusBarColor = cream
             a.window.navigationBarColor = cream
@@ -84,7 +131,7 @@ class KryloUi(private val a: Activity) {
             }
             val lum = (0.299 * Color.red(cream) + 0.587 * Color.green(cream) +
                 0.114 * Color.blue(cream)) / 255.0
-            var flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            var flags = 0
             if (lum > 0.5) {
                 flags = flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
                 if (Build.VERSION.SDK_INT >= 26)
@@ -92,6 +139,18 @@ class KryloUi(private val a: Activity) {
             }
             @Suppress("DEPRECATION") a.window.decorView.systemUiVisibility = flags
         } catch (e: Exception) { }
+    }
+
+    private fun bgOverride(key: String?): Int? {
+        val pair = when (key) {
+            "azzurro" -> "#E3F2FD" to "#0D2538"
+            "verde" -> "#E6F4EA" to "#12291A"
+            "arancio" -> "#FFF1E0" to "#33200E"
+            "rosa" -> "#FCE7F1" to "#331623"
+            "viola" -> "#EDE7F6" to "#211636"
+            else -> return null
+        }
+        return Color.parseColor(if (dark) pair.second else pair.first)
     }
 
     val onAccent: Int get() {
@@ -231,29 +290,48 @@ class KryloUi(private val a: Activity) {
         })
         return box
     }
-    /** Inset corretti: padding base + inset di sistema (status bar,
-     *  navigation bar, cutout). Con finestra non immersive gli inset
-     *  residui sono piccoli, ma in landscape/cutout proteggono. */
+    /** Inset veri sul contenitore radice (figlio diretto del
+     *  contenuto finestra): padding base + barre di sistema/cutout.
+     *  Prima il listener stava sul layout DENTRO lo ScrollView e su
+     *  alcuni telefoni/ROM non riceveva mai gli inset: header sotto
+     *  la status bar. Ora lo riceve sempre; con decor non immersive
+     *  gli inset residui sono 0 e resta il solo padding base. */
     fun applyInsets(view: View, left: Int, top: Int, right: Int, bottom: Int) {
         view.setPadding(dp(left), dp(top), dp(right), dp(bottom))
         view.setOnApplyWindowInsetsListener { v, insets ->
+            val bars = if (Build.VERSION.SDK_INT >= 30) insets.getInsets(
+                WindowInsets.Type.systemBars() or
+                    WindowInsets.Type.displayCutout()) else null
             @Suppress("DEPRECATION")
-            v.setPadding(dp(left) + insets.systemWindowInsetLeft,
-                dp(top) + insets.systemWindowInsetTop,
-                dp(right) + insets.systemWindowInsetRight,
-                dp(bottom) + insets.systemWindowInsetBottom)
-            insets
+            v.setPadding(
+                dp(left) + (bars?.left ?: insets.systemWindowInsetLeft),
+                dp(top) + (bars?.top ?: insets.systemWindowInsetTop),
+                dp(right) + (bars?.right ?: insets.systemWindowInsetRight),
+                dp(bottom) + (bars?.bottom ?: insets.systemWindowInsetBottom))
+            WindowInsets.CONSUMED
         }
-        view.requestApplyInsets()
+        view.post { view.requestApplyInsets() }
     }
     fun rootLayout() = LinearLayout(a).apply {
         orientation = LinearLayout.VERTICAL; setBackgroundColor(cream)
-        applyInsets(this, 16, 10, 16, 24)
+        setPadding(dp(16), dp(10), dp(16), dp(24))
     }
-    fun scroll(root: LinearLayout) = ScrollView(a).apply {
-        setBackgroundColor(cream); isFillViewport = true; addView(root)
-        // Gli inset li gestisce rootLayout dentro lo scroll.
-        setOnApplyWindowInsetsListener { _, insets -> insets }
+    /** Contenitore radice non scrollabile con inset di sistema. */
+    fun content(root: LinearLayout): View = FrameLayout(a).apply {
+        setBackgroundColor(cream)
+        applyInsets(this, 0, 0, 0, 0)
+        addView(root, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT))
+    }
+    fun scroll(root: LinearLayout): View = FrameLayout(a).apply {
+        setBackgroundColor(cream)
+        applyInsets(this, 0, 0, 0, 0)
+        addView(ScrollView(a).apply {
+            setBackgroundColor(cream); isFillViewport = true; addView(root)
+        }, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT))
     }
     /** Conferma a scheda arrotondata Monet, pulsanti a pillola. */
     fun confirm(title: String, message: String, negative: String,
