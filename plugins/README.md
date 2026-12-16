@@ -31,8 +31,19 @@ copy” goes to Download; the original is never overwritten silently.
 - APK: `Krylo-Text-Editor-1.0.0.apk`
 - SHA-256: `41cfb3ffb592c4bfc89f2c01932dde07176418ca2fa38dcc297bbd8d736b7a7a`
 
+### Krylo Batch Rename 1.0.0
+Batch rename files in a folder: find/replace, prefix/suffix and
+numbering, with mandatory preview. Colliding or unchanged names are
+skipped, never overwritten. Open it from Krylo Manager (⋮ menu on a
+file → “Open with Krylo Manager plugin”, then confirm the folder in
+the system picker) or from the launcher. No permissions, no internet.
+
+- Package: `it.spaziolibero.plugin.batchrename`
+- APK: `Krylo-Batch-Rename-1.0.0.apk`
+- SHA-256: `2dfc5873b5db8ba0697a57dfb9573c8d34ab14f01206899924cbf8e5ecf7073d`
+
 ## Planned (one at a time, after real-device testing)
-Batch rename, audio extractor, folder backup, document scanner.
+Audio extractor, folder backup, document scanner.
 
 ## Plugin contract
 A Krylo Manager plugin declares an exported activity with:
