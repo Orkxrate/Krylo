@@ -23,9 +23,9 @@ safe restore.
   window with correct system insets (header never overlaps the
   status bar).
 
-Package: `it.spaziolibero.plugin.folderbackup` · Version 1.0.2
+Package: `it.spaziolibero.plugin.folderbackup` · Version 1.0.3
 Source: `app/src/main/java/it/spaziolibero/plugin/folderbackup/MainActivity.kt`
-APK: `Krylo-Folder-Backup-1.0.2.apk`
-SHA-256: `18a4fd8682c067482015d490e0061eb3babfa81b67fa3c346dacbca255beb345`
+APK: `Krylo-Folder-Backup-1.0.3.apk`
+SHA-256: `41a72ef3652f98e99d41d35727b110a973e94deddeb006c23e2750be1ab9f778`
 
 Support: app.krylo@gmail.com
