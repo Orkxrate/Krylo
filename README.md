@@ -18,7 +18,7 @@ Honest file manager and cleaner for Android. No ads, no tracking. In the public 
 Optional official plugins are separate APKs, downloadable from the
 [plugins-v1.0.0 release](https://github.com/Orkxrate/Krylo/releases/tag/plugins-v1.0.0)
 and listed in [`plugins/`](plugins/README.md) with a machine-readable
-[`plugins/catalog.json`](plugins/catalog.json). Plugins: Krylo Image Converter, Krylo Text Editor, Krylo Batch Rename, Krylo Audio Extractor and Krylo Folder Backup (all no permissions, no internet), with the same Monet UI, header, cards and pills as Krylo Manager, following the theme, language and background chosen in Krylo, in a non-immersive window with correct system insets. The in-app catalog compares installed plugin versions and offers updates.
+[`plugins/catalog.json`](plugins/catalog.json). Plugins: Krylo Image Converter, Krylo Text Editor, Krylo Batch Rename, Krylo Audio Extractor, Krylo Folder Backup and Krylo Document Scanner (all no permissions, no internet), with the same Monet UI, header, cards and pills as Krylo Manager, following the theme, language and background chosen in Krylo, in a non-immersive window with correct system insets. The in-app catalog compares installed plugin versions and offers updates.
 
 ## Channels
 - **Beta**: public pre-releases on GitHub with automatic update checks
