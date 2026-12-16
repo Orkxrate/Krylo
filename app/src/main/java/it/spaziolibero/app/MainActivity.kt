@@ -8712,33 +8712,33 @@ class MainActivity : Activity() {
         OfficialPlugin("plugin_official_image", "plugin_official_image_sub",
             "it.spaziolibero.plugin.imageconverter",
             "it.spaziolibero.plugin.imageconverter.MainActivity",
-            "Krylo-Image-Converter-1.0.4.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Image-Converter-1.0.4.apk",
-            "cb38e43fbe00ebe42defd2ba8def1e5720ddd99a06eeaf4248d9bf2366e9f8aa", "1.0.4", 5),
+            "Krylo-Image-Converter-1.0.5.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Image-Converter-1.0.5.apk",
+            "91c00c6f717a1c5d0a7db7e9ecaadaac61b4bc3358c28909a2899f69b08f2f55", "1.0.5", 6),
         OfficialPlugin("plugin_official_text", "plugin_official_text_sub",
             "it.spaziolibero.plugin.texteditor",
             "it.spaziolibero.plugin.texteditor.MainActivity",
-            "Krylo-Text-Editor-1.0.3.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Text-Editor-1.0.3.apk",
-            "d0d7cfa6dc0348f737ca113f2e65e616290d2d2459591eeaafdf09388a60f5b1", "1.0.3", 4),
+            "Krylo-Text-Editor-1.0.4.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Text-Editor-1.0.4.apk",
+            "6134cdb8b24aa439d1a6cc89cfca6ef5b15a411a1729549f851d52de726f3a93", "1.0.4", 5),
         OfficialPlugin("plugin_official_rename", "plugin_official_rename_sub",
             "it.spaziolibero.plugin.batchrename",
             "it.spaziolibero.plugin.batchrename.MainActivity",
-            "Krylo-Batch-Rename-1.0.3.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Batch-Rename-1.0.3.apk",
-            "170462a7f8e21c5517fe78ae7e158ac3e546462e30caf667c0de6d500af3ad8c", "1.0.3", 4),
+            "Krylo-Batch-Rename-1.0.4.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Batch-Rename-1.0.4.apk",
+            "f4ba85d5d7908878250e314eff631e022eaf3072b0ab3dfe676521867fdb0b91", "1.0.4", 5),
         OfficialPlugin("plugin_official_audio", "plugin_official_audio_sub",
             "it.spaziolibero.plugin.audioextractor",
             "it.spaziolibero.plugin.audioextractor.MainActivity",
-            "Krylo-Audio-Extractor-1.0.3.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Audio-Extractor-1.0.3.apk",
-            "1cb99173ece6b814bf3cd7d21c1c1d51e4e1221a9939fe6590a1a4294af568a8", "1.0.3", 4),
+            "Krylo-Audio-Extractor-1.0.4.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Audio-Extractor-1.0.4.apk",
+            "e12c25332a4b449cbe9a57c3676ee709df2bd9124d9a47dc1fb8578cb1bbab35", "1.0.4", 5),
         OfficialPlugin("plugin_official_backup", "plugin_official_backup_sub",
             "it.spaziolibero.plugin.folderbackup",
             "it.spaziolibero.plugin.folderbackup.MainActivity",
-            "Krylo-Folder-Backup-1.0.1.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Folder-Backup-1.0.1.apk",
-            "d4943ad4f6cd06ad0f6ffbc6942b9ab9f088507a01ead48f963e2bbbfbde9744", "1.0.1", 2)
+            "Krylo-Folder-Backup-1.0.2.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Folder-Backup-1.0.2.apk",
+            "18a4fd8682c067482015d490e0061eb3babfa81b67fa3c346dacbca255beb345", "1.0.2", 3)
     )
     private fun showPluginCatalog() {
         val states = officialPlugins.associate { it.pkg to officialPluginState(it) }
@@ -8817,6 +8817,9 @@ class MainActivity : Activity() {
                 putExtra("krylo_theme_dark", dark)
                 putExtra("krylo_bg_color",
                     prefs.getString("bg_color", "predefinito") ?: "predefinito")
+                putExtra("krylo_language_mode",
+                    prefs.getString("language", "sistema") ?: "sistema")
+                putExtra("krylo_language", langCode())
                 if (file != null) {
                     val uri = FileShareProvider.uriFor("$packageName.fileprovider", file)
                     putExtra("krylo_file_path", file.absolutePath)
