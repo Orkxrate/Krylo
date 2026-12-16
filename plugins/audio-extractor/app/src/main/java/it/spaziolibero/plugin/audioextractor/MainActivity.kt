@@ -58,6 +58,11 @@ class MainActivity : Activity() {
     private lateinit var extractBtn: Button
     private lateinit var cancelBtn: Button
     private lateinit var progress: TextView
+    private lateinit var ui: KryloUi
+    private var modeOriginalBtn: Button? = null
+    private var modeAacBtn: Button? = null
+    private val bitrateBtns = mutableMapOf<Int, Button>()
+    private val trackBtns = mutableListOf<Button>()
 
     private val itLang get() = Locale.getDefault().language == "it"
     private fun s(it: String, en: String) = if (itLang) it else en
@@ -66,6 +71,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ui = KryloUi(this)
         buildUi()
         handleIntent(intent)
     }
@@ -89,78 +95,80 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun label(text: String, size: Float = 15f, color: Int = Color.WHITE) =
-        TextView(this).apply {
-            this.text = text; textSize = size; setTextColor(color)
-            setPadding(dp(4), dp(10), dp(4), dp(4))
-        }
+private fun label(text: String, size: Float = 15f, color: Int? = null, bold: Boolean = false) =
+        ui.label(text, size, color ?: ui.ink, bold)
 
-    private fun btn(text: String, click: () -> Unit) = Button(this).apply {
-        this.text = text; isAllCaps = false; minHeight = dp(52)
-        setOnClickListener { click() }
-    }
+    private fun btn(text: String, primary: Boolean = false, click: () -> Unit) =
+        ui.btn(text, primary, click)
 
     private fun buildUi() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(24), dp(20), dp(24))
-            setBackgroundColor(Color.rgb(18, 18, 24))
-        }
-        root.addView(label("Krylo Audio Extractor", 24f))
-        root.addView(label(s(
+        val root = ui.rootLayout()
+        root.addView(ui.header(R.drawable.ic_plugin, "Krylo Audio Extractor", s(
             "Estrai l'audio da un video. L'originale non viene mai toccato; il risultato va in Download.",
-            "Extract the audio from a video. The original is never touched; the result goes to Download."),
-            14f, Color.rgb(190, 195, 205)))
-        root.addView(btn(s("Scegli video", "Choose video")) {
+            "Extract the audio from a video. The original is never touched; the result goes to Download.")))
+
+        val source = ui.card()
+        source.addView(btn(s("Scegli video", "Choose video")) {
             if (busy) return@btn
             val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 type = "video/*"; addCategory(Intent.CATEGORY_OPENABLE)
             }
             @Suppress("DEPRECATION") startActivityForResult(i, 10)
-        })
-        info = label(s("Nessun video scelto", "No video chosen"), 14f, Color.rgb(190, 195, 205))
-        root.addView(info)
+        }, ui.lp().apply { bottomMargin = ui.dp(12) })
+        info = label(s("Nessun video scelto", "No video chosen"), 14f, ui.muted)
+        source.addView(info)
         trackRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        root.addView(trackRow)
+        source.addView(trackRow, ui.lp().apply { topMargin = ui.dp(10) })
+        ui.add(root, source)
 
-        modeLabel = label("")
-        root.addView(modeLabel)
+        val options = ui.card()
+        modeLabel = label("", 15f, ui.ink, true)
+        options.addView(modeLabel, ui.lp().apply { bottomMargin = ui.dp(8) })
         val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        modeRow.addView(btn(s("Originale (senza ricodifica)", "Original (no re-encode)")) {
+        modeOriginalBtn = ui.pill(s("Originale", "Original"), !modeAac) {
             modeAac = false; refreshLabels()
-        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        modeRow.addView(btn("AAC .m4a") {
+        }
+        modeAacBtn = ui.pill("AAC .m4a", modeAac) {
             modeAac = true; refreshLabels()
-        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        root.addView(modeRow)
+        }
+        modeRow.addView(modeOriginalBtn, ui.lp(0).apply { weight = 1f })
+        modeRow.addView(modeAacBtn, ui.lp(0).apply {
+            weight = 1f; leftMargin = ui.dp(8)
+        })
+        options.addView(modeRow, ui.lp().apply { bottomMargin = ui.dp(10) })
 
         bitrateRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (kbps in listOf(96, 128, 192)) {
-            bitrateRow.addView(btn("$kbps kbps") {
+            val b = ui.pill("$kbps kbps", aacBitrate == kbps * 1000) {
                 aacBitrate = kbps * 1000; modeAac = true; refreshLabels()
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            bitrateBtns[kbps] = b
+            bitrateRow.addView(b, ui.lp(0).apply {
+                weight = 1f; if (kbps != 96) leftMargin = ui.dp(8)
+            })
         }
-        root.addView(bitrateRow)
+        options.addView(bitrateRow)
+        ui.add(root, options)
 
-        extractBtn = btn(s("Estrai audio in Download", "Extract audio to Download")) { extract() }
-        extractBtn.isEnabled = false
-        root.addView(extractBtn)
+        extractBtn = btn(s("Estrai audio in Download", "Extract audio to Download"), true) { extract() }
+        extractBtn.isEnabled = false; ui.styleButton(extractBtn, true)
+        ui.add(root, extractBtn, bottom = 8)
         cancelBtn = btn(s("Annulla", "Cancel")) { cancelled = true }
         cancelBtn.visibility = View.GONE
-        root.addView(cancelBtn)
-        progress = label("", 14f, Color.rgb(190, 195, 205))
-        root.addView(progress)
+        ui.add(root, cancelBtn, bottom = 8)
+        progress = label("", 14f, ui.muted)
+        ui.add(root, progress, bottom = 8)
         root.addView(label(s(
             "Originale = stessa qualità, nessuna ricodifica (AAC, AMR, Opus, Vorbis, FLAC). " +
             "Per MP3, AC3 e altri codec usa AAC: funziona se il telefono sa decodificarli, altrimenti te lo dico senza fingere.",
             "Original = same quality, no re-encoding (AAC, AMR, Opus, Vorbis, FLAC). " +
             "For MP3, AC3 and other codecs use AAC: it works if this phone can decode them, otherwise I will say so honestly."),
-            13f, Color.rgb(150, 155, 165)))
-        setContentView(ScrollView(this).apply { addView(root) })
+            13f, ui.muted))
+        setContentView(ui.scroll(root))
         refreshLabels()
     }
 
-    private fun refreshLabels() {
+        private fun refreshLabels() {
         if (!::modeLabel.isInitialized) return
         val tr = tracks.getOrNull(chosen)
         modeLabel.text = s("Modalità: ", "Mode: ") +
@@ -170,7 +178,12 @@ class MainActivity : Activity() {
                     s(" — non disponibile per ${tr.mime}, scegli AAC",
                       " — not available for ${tr.mime}, choose AAC") else ""
         bitrateRow.visibility = if (modeAac) View.VISIBLE else View.GONE
+        modeOriginalBtn?.let { ui.stylePill(it, !modeAac) }
+        modeAacBtn?.let { ui.stylePill(it, modeAac) }
+        bitrateBtns.forEach { (kbps, b) -> ui.stylePill(b, modeAac && aacBitrate == kbps * 1000) }
+        trackBtns.forEachIndexed { n, b -> ui.stylePill(b, n == chosen) }
         extractBtn.isEnabled = !busy && tr != null && (modeAac || muxTarget(tr.mime) != null)
+        ui.styleButton(extractBtn, true)
     }
 
     @Deprecated("startActivityForResult")
@@ -239,7 +252,7 @@ class MainActivity : Activity() {
             }
             runOnUiThread {
                 tracks = found; chosen = 0
-                trackRow.removeAllViews()
+                trackRow.removeAllViews(); trackBtns.clear()
                 if (error != null) {
                     info.text = s("Video non leggibile da questo telefono: ",
                         "Video not readable by this phone: ") + sourceName + " ($error)"
@@ -263,12 +276,17 @@ class MainActivity : Activity() {
                     info.text = sb.toString()
                     if (found.size > 1) {
                         found.forEachIndexed { n, tr ->
-                            trackRow.addView(btn(
+                            val tb = ui.pill(
                                 s("Traccia ", "Track ") + (n + 1) +
-                                    if (tr.lang.isNullOrEmpty() || tr.lang == "und") "" else " ${tr.lang}") {
+                                    if (tr.lang.isNullOrEmpty() || tr.lang == "und") "" else " ${tr.lang}",
+                                n == chosen) {
                                 chosen = n; refreshLabels()
                                 toast(s("Traccia scelta: ", "Chosen track: ") + (n + 1))
-                            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                            }
+                            trackBtns.add(tb)
+                            trackRow.addView(tb, ui.lp(0).apply {
+                                weight = 1f; if (n > 0) leftMargin = ui.dp(8)
+                            })
                         }
                     }
                     // Se l'originale non e' remuxabile, parti da AAC.

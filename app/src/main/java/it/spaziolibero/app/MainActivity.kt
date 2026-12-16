@@ -439,6 +439,9 @@ class MainActivity : Activity() {
         // elimina APK beta dopo aggiornamento automatico).
         // 1.6.16 canary interna: Step 4 plugin Estrattore audio
         // nel catalogo ufficiale GitHub (stessa release plugins-v1.0.0).
+        // 1.6.17 canary interna: UI Monet coerente Krylo in tutti
+        // i 4 plugin (header/schede/pills/icone), catalogo aggiornato
+        // alle nuove versioni plugin, nessuna funzione cambiata.
         private val STRINGS33: Map<String, Map<String, String>> = mapOf(
             "it" to mapOf("plugin_official_audio" to "Estrattore audio", "plugin_official_audio_sub" to "Audio da video: originale senza ricodifica o AAC .m4a"),
             "en" to mapOf("plugin_official_audio" to "Audio extractor", "plugin_official_audio_sub" to "Audio from video: original without re-encoding or AAC .m4a"),
@@ -8671,27 +8674,27 @@ class MainActivity : Activity() {
         OfficialPlugin("plugin_official_image", "plugin_official_image_sub",
             "it.spaziolibero.plugin.imageconverter",
             "it.spaziolibero.plugin.imageconverter.MainActivity",
-            "Krylo-Image-Converter-1.0.1.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Image-Converter-1.0.1.apk",
-            "25982e1fb8f7f9848e1567ea48a6007b76a08b03ddf8319f4560a1926451d63a"),
+            "Krylo-Image-Converter-1.0.2.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Image-Converter-1.0.2.apk",
+            "8ed8839af9e08fa80fedd60d5bf97488a1c3e3ad0d78829dc54aa89e6ab0b253"),
         OfficialPlugin("plugin_official_text", "plugin_official_text_sub",
             "it.spaziolibero.plugin.texteditor",
             "it.spaziolibero.plugin.texteditor.MainActivity",
-            "Krylo-Text-Editor-1.0.0.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Text-Editor-1.0.0.apk",
-            "41cfb3ffb592c4bfc89f2c01932dde07176418ca2fa38dcc297bbd8d736b7a7a"),
+            "Krylo-Text-Editor-1.0.1.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Text-Editor-1.0.1.apk",
+            "2cddda914be832e9b37ea04bd6c82810894887dbfe8606badbb9ac23f327c163"),
         OfficialPlugin("plugin_official_rename", "plugin_official_rename_sub",
             "it.spaziolibero.plugin.batchrename",
             "it.spaziolibero.plugin.batchrename.MainActivity",
-            "Krylo-Batch-Rename-1.0.0.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Batch-Rename-1.0.0.apk",
-            "2dfc5873b5db8ba0697a57dfb9573c8d34ab14f01206899924cbf8e5ecf7073d"),
+            "Krylo-Batch-Rename-1.0.1.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Batch-Rename-1.0.1.apk",
+            "b9f7b4c18e10f80a3e429ca076c4d30747d01e5554e374aa89759b4da140e0b0"),
         OfficialPlugin("plugin_official_audio", "plugin_official_audio_sub",
             "it.spaziolibero.plugin.audioextractor",
             "it.spaziolibero.plugin.audioextractor.MainActivity",
-            "Krylo-Audio-Extractor-1.0.0.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Audio-Extractor-1.0.0.apk",
-            "f738b27e1c048b833be079ec92a65b5a7c7329577426704d5bf9b095b27dfc07")
+            "Krylo-Audio-Extractor-1.0.1.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Audio-Extractor-1.0.1.apk",
+            "d1a3978e4d31656012127e64e9e09f751428ee2cc67d1d05177ceef0a170cfe7")
     )
     private fun showPluginCatalog() {
         val installed = officialPlugins.associate { it.pkg to officialPluginInstalled(it) }

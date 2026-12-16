@@ -1,9 +1,7 @@
 package it.spaziolibero.plugin.batchrename
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
-import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract
@@ -48,6 +46,7 @@ class MainActivity : Activity() {
     private lateinit var numberBox: CheckBox
     private lateinit var startField: EditText
     private lateinit var padField: EditText
+    private lateinit var ui: KryloUi
 
     private val itLang get() = Locale.getDefault().language == "it"
     private fun s(it: String, en: String) = if (itLang) it else en
@@ -56,6 +55,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ui = KryloUi(this)
         buildUi()
         handleIntent(intent)
     }
@@ -76,71 +76,66 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun label(text: String, size: Float = 15f, color: Int = Color.WHITE) =
-        TextView(this).apply {
-            this.text = text; textSize = size; setTextColor(color)
-            setPadding(dp(4), dp(8), dp(4), dp(4))
-        }
+private fun label(text: String, size: Float = 15f, color: Int? = null, bold: Boolean = false) =
+        ui.label(text, size, color ?: ui.ink, bold)
 
-    private fun btn(text: String, click: () -> Unit) = Button(this).apply {
-        this.text = text; isAllCaps = false; minHeight = dp(48)
-        setOnClickListener { click() }
-    }
+    private fun btn(text: String, primary: Boolean = false, click: () -> Unit) =
+        ui.btn(text, primary, click)
 
-    private fun field(hint: String, numeric: Boolean = false) = EditText(this).apply {
-        this.hint = hint; setTextColor(Color.WHITE); isSingleLine = true
-        setHintTextColor(Color.rgb(150, 155, 165))
-        if (numeric) inputType = InputType.TYPE_CLASS_NUMBER
-    }
+    private fun field(hint: String, numeric: Boolean = false) = ui.field(hint, numeric)
 
-    private fun row(vararg views: View): LinearLayout =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            for (v in views) addView(v, LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        }
+    private fun row(vararg views: View): LinearLayout = ui.row(*views)
 
     private fun buildUi() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(18), dp(16), dp(12))
-            setBackgroundColor(Color.rgb(18, 18, 24))
-        }
-        root.addView(label("Krylo Batch Rename", 22f))
+        val root = ui.rootLayout()
+        root.addView(ui.header(R.drawable.ic_plugin, "Krylo Batch Rename", s(
+            "Rinomina i file diretti di una cartella, con anteprima obbligatoria prima di applicare.",
+            "Rename the direct files in a folder, with a mandatory preview before applying.")))
+
+        val source = ui.card()
         statusView = label(s(
             "Scegli una cartella: rinomino solo i file diretti, con anteprima obbligatoria prima di applicare.",
             "Choose a folder: only direct files are renamed, with a mandatory preview before applying."),
-            13f, Color.rgb(190, 195, 205))
-        root.addView(statusView)
-        root.addView(row(
+            14f, ui.muted)
+        source.addView(statusView, ui.lp().apply { bottomMargin = ui.dp(12) })
+        source.addView(row(
             btn(s("Scegli cartella", "Choose folder")) { pickFolder() },
             btn(s("Anteprima", "Preview")) { makePreview() },
-            btn(s("Applica", "Apply")) { confirmApply() }
+            btn(s("Applica", "Apply"), true) { confirmApply() }
         ))
+        ui.add(root, source)
+
+        val rules = ui.card()
+        rules.addView(ui.section(s("Regole", "Rules")))
         findField = field(s("Trova…", "Find…"))
         replaceField = field(s("Sostituisci con…", "Replace with…"))
-        root.addView(row(findField, replaceField))
+        rules.addView(row(findField, replaceField), ui.lp().apply { bottomMargin = ui.dp(8) })
         prefixField = field(s("Prefisso…", "Prefix…"))
         suffixField = field(s("Suffisso…", "Suffix…"))
-        root.addView(row(prefixField, suffixField))
-        numberBox = CheckBox(this).apply {
-            text = s("Numerazione", "Numbering"); setTextColor(Color.WHITE)
-        }
+        rules.addView(row(prefixField, suffixField), ui.lp().apply { bottomMargin = ui.dp(8) })
+        numberBox = ui.check(s("Numerazione", "Numbering"))
         startField = field(s("Da (1)", "From (1)"), numeric = true)
         padField = field(s("Cifre (3)", "Digits (3)"), numeric = true)
-        root.addView(row(numberBox, startField, padField))
-        previewView = label(s("Nessuna anteprima ancora.", "No preview yet."),
-            13f, Color.rgb(220, 224, 232))
-        root.addView(ScrollView(this).apply { addView(previewView) },
+        rules.addView(row(numberBox, startField, padField))
+        ui.add(root, rules)
+
+        val previewCard = ui.card()
+        previewCard.addView(ui.section(s("Anteprima", "Preview")))
+        previewView = label(s("Nessuna anteprima ancora.", "No preview yet."), 13f, ui.ink)
+        previewCard.addView(ScrollView(this).apply { addView(previewView) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(previewCard, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+            bottomMargin = ui.dp(12)
+        })
         root.addView(label(s(
             "Estensione conservata. Nomi in collisione o invariati vengono saltati, mai sovrascritti. Nessuna rinomina senza conferma.",
             "Extension is kept. Colliding or unchanged names are skipped, never overwritten. Nothing is renamed without confirmation."),
-            12f, Color.rgb(150, 155, 165)))
+            12f, ui.muted))
         setContentView(root)
     }
 
-    private fun pickFolder() {
+        private fun pickFolder() {
         try {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
@@ -266,13 +261,10 @@ class MainActivity : Activity() {
             toast(s("Niente da applicare: fai prima l'anteprima", "Nothing to apply: make a preview first"))
             return
         }
-        AlertDialog.Builder(this)
-            .setTitle(s("Rinomina in massa", "Batch rename"))
-            .setMessage(s("Rinominare ${todo.size} file come in anteprima? Collisioni e invariati vengono saltati.",
-                "Rename ${todo.size} files as previewed? Collisions and unchanged files are skipped."))
-            .setNegativeButton(s("Annulla", "Cancel"), null)
-            .setPositiveButton(s("Rinomina", "Rename")) { _, _ -> applyPlans(todo) }
-            .show()
+        ui.confirm(s("Rinomina in massa", "Batch rename"),
+            s("Rinominare ${todo.size} file come in anteprima? Collisioni e invariati vengono saltati.",
+                "Rename ${todo.size} files as previewed? Collisions and unchanged files are skipped."),
+            s("Annulla", "Cancel"), s("Rinomina", "Rename")) { applyPlans(todo) }
     }
 
     private fun applyPlans(todo: List<Plan>) {

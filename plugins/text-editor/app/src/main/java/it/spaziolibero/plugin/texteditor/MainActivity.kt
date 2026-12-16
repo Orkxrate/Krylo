@@ -60,11 +60,12 @@ class MainActivity : Activity() {
     private var fontSize = 15f
 
     private lateinit var editor: CodeEditText
-    private lateinit var titleView: TextView
     private lateinit var statsView: TextView
     private lateinit var findField: EditText
     private lateinit var replaceField: EditText
     private lateinit var caseBox: CheckBox
+    private lateinit var ui: KryloUi
+    private var wrapBtn: Button? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private val undoStack = ArrayDeque<String>()
@@ -80,6 +81,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ui = KryloUi(this)
         buildUi()
         handleIntent(intent)
     }
@@ -96,13 +98,10 @@ class MainActivity : Activity() {
     }
 
     private fun confirmDiscard(action: () -> Unit) {
-        AlertDialog.Builder(this)
-            .setTitle(s("Modifiche non salvate", "Unsaved changes"))
-            .setMessage(s("Hai modifiche non salvate. Vuoi davvero continuare e perderle?",
-                "You have unsaved changes. Continue and lose them?"))
-            .setNegativeButton(s("Annulla", "Cancel"), null)
-            .setPositiveButton(s("Continua", "Continue")) { _, _ -> action() }
-            .show()
+        ui.confirm(s("Modifiche non salvate", "Unsaved changes"),
+            s("Hai modifiche non salvate. Vuoi davvero continuare e perderle?",
+                "You have unsaved changes. Continue and lose them?"),
+            s("Annulla", "Cancel"), s("Continua", "Continue")) { action() }
     }
 
     private fun handleIntent(intent: Intent?) {
@@ -119,85 +118,71 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun label(text: String, size: Float = 15f, color: Int = Color.WHITE) =
-        TextView(this).apply {
-            this.text = text; textSize = size; setTextColor(color)
-            setPadding(dp(4), dp(8), dp(4), dp(4))
-        }
+private fun label(text: String, size: Float = 15f, color: Int? = null, bold: Boolean = false) =
+        ui.label(text, size, color ?: ui.ink, bold)
 
-    private fun btn(text: String, click: () -> Unit) = Button(this).apply {
-        this.text = text; isAllCaps = false; minHeight = dp(48)
-        setOnClickListener { click() }
-    }
+    private fun btn(text: String, primary: Boolean = false, click: () -> Unit) =
+        ui.btn(text, primary, click)
 
-    private fun row(vararg views: View): LinearLayout =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            for (v in views) addView(v, LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        }
+    private fun row(vararg views: View): LinearLayout = ui.row(*views)
 
     private fun buildUi() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(18), dp(16), dp(12))
-            setBackgroundColor(Color.rgb(18, 18, 24))
-        }
-        titleView = label("Krylo Text Editor", 22f)
-        root.addView(titleView)
+        val root = ui.rootLayout()
+        root.addView(ui.header(R.drawable.ic_plugin, "Krylo Text Editor", s(
+            "Testo e codice: cerca/sostituisci, statistiche, a capo, annulla. L'originale non viene mai sovrascritto in silenzio.",
+            "Text and code: find/replace, stats, wrap, undo. The original is never overwritten silently.")))
+
+        val tools = ui.card()
         statsView = label(s("Nessun file aperto. Apri un file o scrivi e salva una copia in Download.",
             "No file open. Open a file, or type and save a copy to Download."),
-            13f, Color.rgb(190, 195, 205))
-        root.addView(statsView)
-
-        root.addView(row(
+            13f, ui.muted)
+        tools.addView(statsView, ui.lp().apply { bottomMargin = ui.dp(12) })
+        tools.addView(row(
             btn(s("Apri", "Open")) { if (dirty) confirmDiscard { pickFile() } else pickFile() },
             btn(s("Nuovo", "New")) {
                 if (dirty) confirmDiscard { setDocument("", "documento.txt", null, null) }
                 else setDocument("", "documento.txt", null, null)
             },
             btn(s("Salva", "Save")) { saveOriginal() },
-            btn(s("Salva copia", "Save copy")) { saveCopy() }
-        ))
-        root.addView(row(
+            btn(s("Salva copia", "Save copy"), true) { saveCopy() }
+        ), ui.lp().apply { bottomMargin = ui.dp(8) })
+        wrapBtn = ui.pill(s("A capo", "Wrap"), wrap) {
+            wrap = !wrap; applyWrap(); refreshHeader(); toast(if (wrap)
+                s("Ritorno a capo attivo", "Word wrap on") else s("Ritorno a capo disattivo", "Word wrap off"))
+        }
+        tools.addView(row(
             btn(s("Annulla", "Undo")) { undo() },
             btn(s("Ripeti", "Redo")) { redo() },
-            btn("A-") { fontSize = (fontSize - 1f).coerceAtLeast(11f); editor.textSize = fontSize },
-            btn("A+") { fontSize = (fontSize + 1f).coerceAtMost(24f); editor.textSize = fontSize },
-            btn(s("A capo", "Wrap")) { wrap = !wrap; applyWrap(); toast(if (wrap)
-                s("Ritorno a capo attivo", "Word wrap on") else s("Ritorno a capo disattivo", "Word wrap off")) }
-        ))
+            ui.pill("A-") { fontSize = (fontSize - 1f).coerceAtLeast(11f); editor.textSize = fontSize },
+            ui.pill("A+") { fontSize = (fontSize + 1f).coerceAtMost(24f); editor.textSize = fontSize },
+            wrapBtn!!
+        ), ui.lp().apply { bottomMargin = ui.dp(8) })
 
-        findField = EditText(this).apply {
-            hint = s("Cerca…", "Find…"); setTextColor(Color.WHITE)
-            setHintTextColor(Color.rgb(150, 155, 165)); isSingleLine = true
-        }
-        replaceField = EditText(this).apply {
-            hint = s("Sostituisci con…", "Replace with…"); setTextColor(Color.WHITE)
-            setHintTextColor(Color.rgb(150, 155, 165)); isSingleLine = true
-        }
-        caseBox = CheckBox(this).apply {
-            text = s("Maiuscole/minuscole", "Match case"); setTextColor(Color.WHITE)
-        }
-        root.addView(row(findField, replaceField))
-        root.addView(row(
+        findField = ui.field(s("Cerca…", "Find…"))
+        replaceField = ui.field(s("Sostituisci con…", "Replace with…"))
+        tools.addView(row(findField, replaceField), ui.lp().apply { bottomMargin = ui.dp(8) })
+        caseBox = ui.check(s("Maiuscole/minuscole", "Match case"))
+        tools.addView(row(
             btn(s("Trova", "Find next")) { findNext() },
             btn(s("Sostituisci", "Replace")) { replaceOne() },
-            btn(s("Sostituisci tutto", "Replace all")) { replaceAll() },
-            caseBox
-        ))
+            btn(s("Sostituisci tutto", "Replace all")) { replaceAll() }
+        ), ui.lp().apply { bottomMargin = ui.dp(4) })
+        tools.addView(caseBox)
+        ui.add(root, tools)
 
         editor = CodeEditText(this).apply {
-            setTextColor(Color.rgb(235, 238, 245))
-            setHintTextColor(Color.rgb(130, 135, 145))
+            setTextColor(ui.ink)
+            setHintTextColor(ui.muted)
             hint = s("Scrivi qui…", "Type here…")
             typeface = Typeface.MONOSPACE
             textSize = fontSize
             gravity = Gravity.TOP or Gravity.START
-            setBackgroundColor(Color.rgb(24, 24, 32))
+            background = ui.rounded(ui.cardBg, 20)
+            lineColor = ui.muted
+            gutterColor = ui.accentSoft
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            setPadding(dp(58), dp(12), dp(12), dp(12))
+            setPadding(ui.dp(58), ui.dp(12), ui.dp(12), ui.dp(12))
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, n: Int) {}
                 override fun onTextChanged(c: CharSequence?, a: Int, b: Int, n: Int) {}
@@ -212,16 +197,18 @@ class MainActivity : Activity() {
         }
         applyWrap()
         root.addView(editor, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+            bottomMargin = ui.dp(12)
+        })
         root.addView(label(s(
             "Salva copia va sempre in Download. Salva sull'originale chiede conferma e funziona solo se il file è scrivibile; da Krylo il grant è di sola lettura, quindi usa Salva copia.",
             "Save copy always goes to Download. Saving over the original asks first and only works if the file is writable; from Krylo the grant is read-only, so use Save copy."),
-            12f, Color.rgb(150, 155, 165)))
+            12f, ui.muted))
         setContentView(root)
         refreshHeader()
     }
 
-    private fun applyWrap() {
+        private fun applyWrap() {
         if (!::editor.isInitialized) return
         editor.setHorizontallyScrolling(!wrap)
         editor.isHorizontalScrollBarEnabled = !wrap
@@ -330,7 +317,7 @@ class MainActivity : Activity() {
         val text = editor.text?.toString() ?: ""
         val lines = if (text.isEmpty()) 0 else text.count { it == '\n' } + 1
         val words = text.split(Regex("\\s+")).count { it.isNotEmpty() }
-        titleView.text = "Krylo Text Editor"
+        wrapBtn?.let { ui.stylePill(it, wrap) }
         statsView.text = sourceName + (if (dirty) " •" else "") + "  ·  " +
             s("$lines righe · $words parole · ${text.length} caratteri",
               "$lines lines · $words words · ${text.length} characters")
@@ -439,13 +426,8 @@ class MainActivity : Activity() {
             toast(s("Nessun file originale: usa Salva copia in Download.",
                 "No original file: use Save copy to Download.")); return
         }
-        AlertDialog.Builder(this)
-            .setTitle(s("Salva sull'originale?", "Save over the original?"))
-            .setMessage(s("Sovrascrivo $sourceName con il testo attuale?",
-                "Overwrite $sourceName with the current text?"))
-            .setNegativeButton(s("Annulla", "Cancel"), null)
-            .setPositiveButton(s("Salva", "Save")) { _, _ -> doSaveOriginal() }
-            .show()
+        ui.confirm(s("Salva sull'originale?", "Save over the original?"), s("Sovrascrivo $sourceName con il testo attuale?",
+                "Overwrite $sourceName with the current text?"), s("Annulla", "Cancel"), s("Salva", "Save")) { doSaveOriginal() }
     }
 
     private fun doSaveOriginal() {
@@ -538,17 +520,17 @@ class MainActivity : Activity() {
             val text = editable.toString()
             val keyword = Regex("\\b(fun|val|var|class|object|if|else|when|for|while|return|import|package|public|private|static|void|int|new|function|const|let|def|print|echo|true|false|null|None|True|False)\\b")
             for (m in keyword.findAll(text)) {
-                editable.setSpan(ForegroundColorSpan(Color.rgb(120, 200, 255)),
+                editable.setSpan(ForegroundColorSpan(ui.accent),
                     m.range.first, m.range.last + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             val number = Regex("\\b\\d+(\\.\\d+)?\\b")
             for (m in number.findAll(text)) {
-                editable.setSpan(ForegroundColorSpan(Color.rgb(255, 190, 110)),
+                editable.setSpan(ForegroundColorSpan(if (ui.dark) Color.parseColor("#E3B341") else Color.parseColor("#B8860B")),
                     m.range.first, m.range.last + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             val comment = Regex("(?m)(//.*$|#.*$)")
             for (m in comment.findAll(text)) {
-                editable.setSpan(ForegroundColorSpan(Color.rgb(140, 150, 140)),
+                editable.setSpan(ForegroundColorSpan(ui.muted),
                     m.range.first, m.range.last + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
         } catch (e: Exception) { }
@@ -558,6 +540,10 @@ class MainActivity : Activity() {
 
 /** EditText con numeri di riga nel margine sinistro. */
 class CodeEditText(context: Context) : EditText(context) {
+    var lineColor: Int = Color.rgb(120, 130, 145)
+        set(v) { field = v; linePaint.color = v; invalidate() }
+    var gutterColor: Int = Color.rgb(38, 38, 48)
+        set(v) { field = v; gutterPaint.color = v; invalidate() }
     private val linePaint = Paint().apply {
         color = Color.rgb(120, 130, 145)
         textAlign = Paint.Align.RIGHT

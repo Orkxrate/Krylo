@@ -52,6 +52,9 @@ class MainActivity : Activity() {
     private lateinit var scaleLabel: TextView
     private lateinit var qualityLabel: TextView
     private lateinit var convertBtn: Button
+    private lateinit var ui: KryloUi
+    private val formatBtns = mutableMapOf<String, Button>()
+    private val scaleBtns = mutableMapOf<Int, Button>()
 
     private val itLang get() = Locale.getDefault().language == "it"
     private fun s(it: String, en: String) = if (itLang) it else en
@@ -60,6 +63,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ui = KryloUi(this)
         buildUi()
         handleIntent(intent)
     }
@@ -84,65 +88,65 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun label(text: String, size: Float = 15f, color: Int = Color.WHITE) =
-        TextView(this).apply {
-            this.text = text; textSize = size; setTextColor(color)
-            setPadding(dp(4), dp(10), dp(4), dp(4))
-        }
+private fun label(text: String, size: Float = 15f, color: Int? = null, bold: Boolean = false) =
+        ui.label(text, size, color ?: ui.ink, bold)
 
-    private fun btn(text: String, click: () -> Unit) = Button(this).apply {
-        this.text = text; isAllCaps = false; minHeight = dp(52)
-        setOnClickListener { click() }
-    }
+    private fun btn(text: String, primary: Boolean = false, click: () -> Unit) =
+        ui.btn(text, primary, click)
 
     private fun buildUi() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(24), dp(20), dp(24))
-            setBackgroundColor(Color.rgb(18, 18, 24))
-        }
-        root.addView(label("Krylo Image Converter", 24f))
-        root.addView(label(s(
+        val root = ui.rootLayout()
+        root.addView(ui.header(R.drawable.ic_plugin, "Krylo Image Converter", s(
             "Converti, ridimensiona e comprimi un'immagine. L'originale non viene mai toccato; il risultato va in Download.",
-            "Convert, resize and compress an image. The original is never touched; the result goes to Download."),
-            14f, Color.rgb(190, 195, 205)))
-        root.addView(btn(s("Scegli immagine", "Choose image")) {
+            "Convert, resize and compress an image. The original is never touched; the result goes to Download.")))
+
+        val source = ui.card()
+        source.addView(btn(s("Scegli immagine", "Choose image")) {
             val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE)
             }
             @Suppress("DEPRECATION") startActivityForResult(i, 10)
-        })
+        }, ui.lp().apply { bottomMargin = ui.dp(12) })
         preview = ImageView(this).apply {
-            adjustViewBounds = true; maxHeight = dp(320)
+            adjustViewBounds = true; maxHeight = ui.dp(320)
             scaleType = ImageView.ScaleType.FIT_CENTER
-            setPadding(0, dp(12), 0, dp(4))
+            background = ui.rounded(ui.accentSoft, 16)
+            setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8))
         }
-        root.addView(preview)
-        info = label(s("Nessuna immagine scelta", "No image chosen"), 14f, Color.rgb(190, 195, 205))
-        root.addView(info)
+        source.addView(preview, ui.lp().apply { bottomMargin = ui.dp(8) })
+        info = label(s("Nessuna immagine scelta", "No image chosen"), 14f, ui.muted)
+        source.addView(info)
+        ui.add(root, source)
 
-        formatLabel = label("")
-        root.addView(formatLabel)
+        val options = ui.card()
+        formatLabel = label("", 15f, ui.ink, true)
+        options.addView(formatLabel, ui.lp().apply { bottomMargin = ui.dp(8) })
         val fmtRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (f in listOf("JPEG", "PNG", "WebP")) {
-            fmtRow.addView(btn(f) { format = f; refreshLabels() },
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            val b = ui.pill(f, f == format) { format = f; refreshLabels() }
+            formatBtns[f] = b
+            fmtRow.addView(b, ui.lp(0).apply {
+                weight = 1f; if (f != "JPEG") leftMargin = ui.dp(8)
+            })
         }
-        root.addView(fmtRow)
+        options.addView(fmtRow, ui.lp().apply { bottomMargin = ui.dp(16) })
 
-        scaleLabel = label("")
-        root.addView(scaleLabel)
+        scaleLabel = label("", 15f, ui.ink, true)
+        options.addView(scaleLabel, ui.lp().apply { bottomMargin = ui.dp(8) })
         val scaleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (p in listOf(100, 75, 50, 25)) {
-            scaleRow.addView(btn("$p%") { scalePct = p; refreshLabels() },
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        for (pct in listOf(100, 75, 50, 25)) {
+            val b = ui.pill("$pct%", pct == scalePct) { scalePct = pct; refreshLabels() }
+            scaleBtns[pct] = b
+            scaleRow.addView(b, ui.lp(0).apply {
+                weight = 1f; if (pct != 100) leftMargin = ui.dp(8)
+            })
         }
-        root.addView(scaleRow)
+        options.addView(scaleRow, ui.lp().apply { bottomMargin = ui.dp(16) })
 
-        qualityLabel = label("")
-        root.addView(qualityLabel)
-        root.addView(SeekBar(this).apply {
-            max = 90; progress = quality - 10
+        qualityLabel = label("", 15f, ui.ink, true)
+        options.addView(qualityLabel)
+        options.addView(SeekBar(this).apply {
+            max = 90; progress = quality - 10; ui.styleSeek(this)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
                     quality = p + 10; refreshLabels()
@@ -151,20 +155,24 @@ class MainActivity : Activity() {
                 override fun onStopTrackingTouch(sb: SeekBar?) {}
             })
         })
+        ui.add(root, options)
 
-        convertBtn = btn(s("Converti e salva in Download", "Convert and save to Download")) { convert() }
-        convertBtn.isEnabled = false
-        root.addView(convertBtn)
+        convertBtn = btn(s("Converti e salva in Download", "Convert and save to Download"), true) { convert() }
+        convertBtn.isEnabled = false; ui.styleButton(convertBtn, true)
+        ui.add(root, convertBtn)
         root.addView(label(s(
             "Formati in uscita: JPEG, PNG, WebP. Se il formato di partenza non è supportato dal telefono, te lo dico senza fingere.",
             "Output formats: JPEG, PNG, WebP. If the source format is not supported by this phone, I will say so honestly."),
-            13f, Color.rgb(150, 155, 165)))
-        setContentView(ScrollView(this).apply { addView(root) })
+            13f, ui.muted))
+        setContentView(ui.scroll(root))
         refreshLabels()
     }
 
-    private fun refreshLabels() {
+        private fun refreshLabels() {
         if (!::formatLabel.isInitialized) return
+        formatBtns.forEach { (f, b) -> ui.stylePill(b, f == format) }
+        scaleBtns.forEach { (pct, b) -> ui.stylePill(b, pct == scalePct) }
+        if (::convertBtn.isInitialized) ui.styleButton(convertBtn, true)
         formatLabel.text = s("Formato: ", "Format: ") + format
         val b = bitmap
         scaleLabel.text = s("Ridimensiona: ", "Resize: ") + scalePct + "%" +
@@ -202,7 +210,7 @@ class MainActivity : Activity() {
         sourceUri = uri; sourcePath = path
         sourceName = if (path != null) File(path).name else displayName(uri!!)
         info.text = s("Caricamento…", "Loading…")
-        convertBtn.isEnabled = false
+        convertBtn.isEnabled = false; ui.styleButton(convertBtn, true)
         thread {
             var bmp: Bitmap? = null
             var origW = 0; var origH = 0
@@ -228,13 +236,13 @@ class MainActivity : Activity() {
                     info.text = s(
                         "Formato non supportato da questo telefono: $sourceName",
                         "Format not supported by this phone: $sourceName")
-                    convertBtn.isEnabled = false
+                    convertBtn.isEnabled = false; ui.styleButton(convertBtn, true)
                 } else {
                     preview.setImageBitmap(bmp)
                     info.text = "$sourceName\n${origW}×${origH}" +
                         if (bmp.width != origW || bmp.height != origH)
                             s(" (anteprima ridotta per memoria)", " (preview reduced for memory)") else ""
-                    convertBtn.isEnabled = true
+                    convertBtn.isEnabled = true; ui.styleButton(convertBtn, true)
                 }
                 refreshLabels()
             }
@@ -263,7 +271,7 @@ class MainActivity : Activity() {
 
     private fun convert() {
         val src = bitmap ?: return
-        convertBtn.isEnabled = false
+        convertBtn.isEnabled = false; ui.styleButton(convertBtn, true)
         toast(s("Conversione in corso…", "Converting…"))
         thread {
             var result: String? = null
@@ -317,7 +325,7 @@ class MainActivity : Activity() {
                 error = e.message ?: s("Errore sconosciuto", "Unknown error")
             }
             runOnUiThread {
-                convertBtn.isEnabled = true
+                convertBtn.isEnabled = true; ui.styleButton(convertBtn, true)
                 if (result != null) toast(s("Salvato in Download: ", "Saved to Download: ") + result)
                 else toast(s("Non riuscito: ", "Failed: ") + error)
             }
