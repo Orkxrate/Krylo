@@ -392,6 +392,7 @@ class MainActivity : Activity() {
     private fun appLocale(): Locale = Locale(langCode())
     private fun t(key: String): String {
         val lang = langCode()
+        (STRINGS31[lang]?.get(key) ?: STRINGS31["en"]?.get(key))?.let { return it }
         (STRINGS30[lang]?.get(key) ?: STRINGS30["en"]?.get(key))?.let { return it }
         (STRINGS29[lang]?.get(key) ?: STRINGS29["en"]?.get(key))?.let { return it }
         (STRINGS28[lang]?.get(key) ?: STRINGS28["en"]?.get(key))?.let { return it }
@@ -424,6 +425,16 @@ class MainActivity : Activity() {
         // GitHub (release plugins-v1.0.0, separata dalle beta: niente
         // riga versionCode nelle note, update checker non la confonde)
         // + plugin pilota Convertitore immagini scaricabile/verificato.
+        // 1.6.14 canary interna: Step 2 plugin Editor testo avanzato
+        // nel catalogo ufficiale GitHub (stessa release plugins-v1.0.0).
+        private val STRINGS31: Map<String, Map<String, String>> = mapOf(
+            "it" to mapOf("plugin_official_text" to "Editor testo avanzato", "plugin_official_text_sub" to "Testo e codice: cerca/sostituisci, statistiche, a capo, annulla"),
+            "en" to mapOf("plugin_official_text" to "Advanced text editor", "plugin_official_text_sub" to "Text and code: find/replace, stats, wrap, undo"),
+            "es" to mapOf("plugin_official_text" to "Editor de texto avanzado", "plugin_official_text_sub" to "Texto y código: buscar/reemplazar, estadísticas, ajuste, deshacer"),
+            "fr" to mapOf("plugin_official_text" to "Éditeur de texte avancé", "plugin_official_text_sub" to "Texte et code : rechercher/remplacer, statistiques, retour à la ligne, annuler"),
+            "de" to mapOf("plugin_official_text" to "Erweiterter Texteditor", "plugin_official_text_sub" to "Text und Code: Suchen/Ersetzen, Statistik, Umbruch, Rückgängig"),
+            "pt" to mapOf("plugin_official_text" to "Editor de texto avançado", "plugin_official_text_sub" to "Texto e código: procurar/substituir, estatísticas, quebra de linha, anular")
+        )
         private val STRINGS30: Map<String, Map<String, String>> = mapOf(
             "it" to mapOf("plugin_catalog" to "Catalogo plugin ufficiali", "plugin_catalog_sub" to "Plugin scaricabili da GitHub, verificati SHA-256", "plugin_official_image" to "Convertitore immagini", "plugin_official_image_sub" to "Converti, ridimensiona e comprimi JPEG/PNG/WebP", "plugin_installed_open" to "Installato: tocca per aprire", "plugin_not_installed" to "Non installato: tocca per scaricare da GitHub", "plugin_downloading" to "Download plugin in corso\u2026", "plugin_download_fail" to "Download plugin non riuscito. Controlla la connessione e riprova.", "plugin_verify_fail" to "Plugin scaricato non valido (verifica fallita): non lo installo."),
             "en" to mapOf("plugin_catalog" to "Official plugin catalog", "plugin_catalog_sub" to "Downloadable plugins from GitHub, SHA-256 verified", "plugin_official_image" to "Image converter", "plugin_official_image_sub" to "Convert, resize and compress JPEG/PNG/WebP", "plugin_installed_open" to "Installed: tap to open", "plugin_not_installed" to "Not installed: tap to download from GitHub", "plugin_downloading" to "Downloading plugin\u2026", "plugin_download_fail" to "Plugin download failed. Check your connection and try again.", "plugin_verify_fail" to "Downloaded plugin is not valid (verification failed): not installing it."),
@@ -8586,7 +8597,7 @@ class MainActivity : Activity() {
             openPlugin(plugins[w], file)
         }
     }
-// Catalogo ufficiale Step 1: una voce vera (Convertitore immagini).
+// Catalogo ufficiale: Convertitore immagini (Step 1) + Editor testo (Step 2).
     // Release GitHub plugins-v1.0.0 separata dalle beta Krylo: nelle
     // note NON c'e' la riga "versionCode:" che legge l'update checker,
     // quindi non viene mai proposta come aggiornamento dell'app.
@@ -8598,7 +8609,13 @@ class MainActivity : Activity() {
             "it.spaziolibero.plugin.imageconverter.MainActivity",
             "Krylo-Image-Converter-1.0.1.apk",
             "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Image-Converter-1.0.1.apk",
-            "25982e1fb8f7f9848e1567ea48a6007b76a08b03ddf8319f4560a1926451d63a")
+            "25982e1fb8f7f9848e1567ea48a6007b76a08b03ddf8319f4560a1926451d63a"),
+        OfficialPlugin("plugin_official_text", "plugin_official_text_sub",
+            "it.spaziolibero.plugin.texteditor",
+            "it.spaziolibero.plugin.texteditor.MainActivity",
+            "Krylo-Text-Editor-1.0.0.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Text-Editor-1.0.0.apk",
+            "41cfb3ffb592c4bfc89f2c01932dde07176418ca2fa38dcc297bbd8d736b7a7a")
     )
     private fun showPluginCatalog() {
         val installed = officialPlugins.associate { it.pkg to officialPluginInstalled(it) }
