@@ -18,10 +18,9 @@
             android:name=".MainActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
+            <!-- Nessuna icona nel launcher di sistema: il plugin si
+                 apre da Krylo Manager (bottom bar Plug-in / catalogo /
+                 menu file) o con Apri con/Condividi. -->
             <!-- Contratto plugin Krylo Manager -->
             <!-- Contratto Krylo: NESSUN <data>, altrimenti la query di
                  discovery senza tipo non corrisponde e Krylo non vede
