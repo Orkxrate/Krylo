@@ -9,7 +9,7 @@ Machine-readable catalog: [`catalog.json`](catalog.json)
 
 ## Available
 
-### Krylo Image Converter 1.0.0
+### Krylo Image Converter 1.0.1
 Convert, resize (100/75/50/25%) and compress images to JPEG, PNG or
 WebP, with adjustable quality. Open it from Krylo Manager (⋮ menu on an
 image → “Open with Krylo Manager plugin”) or from the launcher.
@@ -17,8 +17,8 @@ No permissions, no internet. The original is never touched; the result
 is saved to Download.
 
 - Package: `it.spaziolibero.plugin.imageconverter`
-- APK: `Krylo-Image-Converter-1.0.0.apk`
-- SHA-256: `a9d8ba5e62029aa4ae12070f8734cfd7bf9bb6cb5175ad6024c60c43efc0c18a`
+- APK: `Krylo-Image-Converter-1.0.1.apk`
+- SHA-256: `25982e1fb8f7f9848e1567ea48a6007b76a08b03ddf8319f4560a1926451d63a`
 
 ## Planned (one at a time, after real-device testing)
 Advanced text editor, batch rename, audio extractor, folder backup,
