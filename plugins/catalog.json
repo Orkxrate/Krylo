@@ -50,16 +50,16 @@
       "versionName": "1.0.4"
     },
     {
-      "apk": "Krylo-Folder-Backup-1.0.2.apk",
+      "apk": "Krylo-Folder-Backup-1.0.3.apk",
       "description": "Recursive folder backup to a verified ZIP in Download (fast/balanced/maximum compression, progress and cancel) and safe restore into a chosen folder: existing files are skipped, never overwritten, unsafe paths rejected. No permissions, no internet; folders chosen with the system picker. Coherent Krylo Manager Monet UI following the theme, language and background chosen in Krylo, non-immersive window with correct system insets.",
       "id": "folder-backup",
       "name": "Krylo Folder Backup",
       "package": "it.spaziolibero.plugin.folderbackup",
-      "sha256": "18a4fd8682c067482015d490e0061eb3babfa81b67fa3c346dacbca255beb345",
+      "sha256": "41a72ef3652f98e99d41d35727b110a973e94deddeb006c23e2750be1ab9f778",
       "size": 772022,
-      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Folder-Backup-1.0.2.apk",
-      "versionCode": 3,
-      "versionName": "1.0.2"
+      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Folder-Backup-1.0.3.apk",
+      "versionCode": 4,
+      "versionName": "1.0.3"
     },
     {
       "apk": "Krylo-Document-Scanner-1.0.1.apk",
