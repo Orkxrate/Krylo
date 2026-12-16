@@ -30,5 +30,11 @@ Bug reports and support: app.krylo@gmail.com
 
 Your files stay on your device.
 
+## License
+Krylo Manager is free software, licensed under the
+[GNU General Public License v3.0](LICENSE) (GPL-3.0). You may use, study,
+share and modify it; if you distribute a modified version, it must remain
+open source under the same license.
+
 ## Third-party
 PDF editing uses PDFBox Android 2.0.27.0 (Apache License 2.0, see `libs/LICENSE-Apache-2.0.txt`). QR decoding uses ZXing core (Apache License 2.0).
