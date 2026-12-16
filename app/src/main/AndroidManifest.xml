@@ -30,6 +30,7 @@
             <category android:name="android.intent.category.DEFAULT" />
         </intent>
         <package android:name="it.spaziolibero.plugin.imageconverter" />
+        <package android:name="it.spaziolibero.plugin.texteditor" />
     </queries>
 
     <application
