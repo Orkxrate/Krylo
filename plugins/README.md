@@ -74,8 +74,19 @@ original folder is never touched.
 - APK: `Krylo-Folder-Backup-1.0.2.apk`
 - SHA-256: `18a4fd8682c067482015d490e0061eb3babfa81b67fa3c346dacbca255beb345`
 
-## Planned (one at a time, after real-device testing)
-Document scanner.
+
+### Krylo Document Scanner 1.0.0
+Scan documents with the system camera (full-resolution photo in the
+plugin cache, no camera permission) or from picked images. Multiple
+pages, rotate, delete page, and Original / Document / Gray /
+Black-and-white filters. Save a multi-page PDF or one JPG per page to
+Download; originals are never touched. No permissions, no internet.
+Honest limit: no OCR and no automatic edge detection/cropping.
+
+- Package: `it.spaziolibero.plugin.documentscanner`
+- APK: `Krylo-Document-Scanner-1.0.0.apk`
+- SHA-256: `01159feeb84f27ab6df113d9ab474b8a6cd996d96de36d533491b0f4e27314ce`
+
 
 ## Plugin contract
 A Krylo Manager plugin declares an exported activity with:
