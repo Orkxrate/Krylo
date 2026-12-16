@@ -31,6 +31,7 @@
         </intent>
         <package android:name="it.spaziolibero.plugin.imageconverter" />
         <package android:name="it.spaziolibero.plugin.texteditor" />
+        <package android:name="it.spaziolibero.plugin.batchrename" />
     </queries>
 
     <application
