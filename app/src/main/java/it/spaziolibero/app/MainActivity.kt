@@ -397,6 +397,7 @@ class MainActivity : Activity() {
     private fun appLocale(): Locale = Locale(langCode())
     private fun t(key: String): String {
         val lang = langCode()
+        (STRINGS33[lang]?.get(key) ?: STRINGS33["en"]?.get(key))?.let { return it }
         (STRINGS32[lang]?.get(key) ?: STRINGS32["en"]?.get(key))?.let { return it }
         (STRINGS31[lang]?.get(key) ?: STRINGS31["en"]?.get(key))?.let { return it }
         (STRINGS30[lang]?.get(key) ?: STRINGS30["en"]?.get(key))?.let { return it }
@@ -436,6 +437,16 @@ class MainActivity : Activity() {
         // 1.6.15 canary interna: Step 3 plugin Rinomina in massa nel
         // catalogo + fix tracker (posizione Impostazioni, sfondo,
         // elimina APK beta dopo aggiornamento automatico).
+        // 1.6.16 canary interna: Step 4 plugin Estrattore audio
+        // nel catalogo ufficiale GitHub (stessa release plugins-v1.0.0).
+        private val STRINGS33: Map<String, Map<String, String>> = mapOf(
+            "it" to mapOf("plugin_official_audio" to "Estrattore audio", "plugin_official_audio_sub" to "Audio da video: originale senza ricodifica o AAC .m4a"),
+            "en" to mapOf("plugin_official_audio" to "Audio extractor", "plugin_official_audio_sub" to "Audio from video: original without re-encoding or AAC .m4a"),
+            "es" to mapOf("plugin_official_audio" to "Extractor de audio", "plugin_official_audio_sub" to "Audio de vídeo: original sin recodificar o AAC .m4a"),
+            "fr" to mapOf("plugin_official_audio" to "Extracteur audio", "plugin_official_audio_sub" to "Audio depuis vidéo : original sans réencodage ou AAC .m4a"),
+            "de" to mapOf("plugin_official_audio" to "Audio-Extraktor", "plugin_official_audio_sub" to "Audio aus Video: Original ohne Neukodierung oder AAC .m4a"),
+            "pt" to mapOf("plugin_official_audio" to "Extrator de áudio", "plugin_official_audio_sub" to "Áudio de vídeo: original sem recodificar ou AAC .m4a")
+        )
         private val STRINGS32: Map<String, Map<String, String>> = mapOf(
             "it" to mapOf("plugin_official_rename" to "Rinomina in massa", "plugin_official_rename_sub" to "Trova/sostituisci, prefisso/suffisso, numerazione, anteprima obbligatoria", "upd_apk_deleted" to "APK di aggiornamento eliminato"),
             "en" to mapOf("plugin_official_rename" to "Batch rename", "plugin_official_rename_sub" to "Find/replace, prefix/suffix, numbering, mandatory preview", "upd_apk_deleted" to "Update APK deleted"),
@@ -8649,7 +8660,8 @@ class MainActivity : Activity() {
             openPlugin(plugins[w], file)
         }
     }
-// Catalogo ufficiale: Convertitore (Step 1) + Editor testo (Step 2) + Rinomina in massa (Step 3).
+// Catalogo ufficiale: Convertitore (Step 1) + Editor testo (Step 2)
+    // + Rinomina in massa (Step 3) + Estrattore audio (Step 4).
     // Release GitHub plugins-v1.0.0 separata dalle beta Krylo: nelle
     // note NON c'e' la riga "versionCode:" che legge l'update checker,
     // quindi non viene mai proposta come aggiornamento dell'app.
@@ -8673,7 +8685,13 @@ class MainActivity : Activity() {
             "it.spaziolibero.plugin.batchrename.MainActivity",
             "Krylo-Batch-Rename-1.0.0.apk",
             "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Batch-Rename-1.0.0.apk",
-            "2dfc5873b5db8ba0697a57dfb9573c8d34ab14f01206899924cbf8e5ecf7073d")
+            "2dfc5873b5db8ba0697a57dfb9573c8d34ab14f01206899924cbf8e5ecf7073d"),
+        OfficialPlugin("plugin_official_audio", "plugin_official_audio_sub",
+            "it.spaziolibero.plugin.audioextractor",
+            "it.spaziolibero.plugin.audioextractor.MainActivity",
+            "Krylo-Audio-Extractor-1.0.0.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Audio-Extractor-1.0.0.apk",
+            "f738b27e1c048b833be079ec92a65b5a7c7329577426704d5bf9b095b27dfc07")
     )
     private fun showPluginCatalog() {
         val installed = officialPlugins.associate { it.pkg to officialPluginInstalled(it) }
