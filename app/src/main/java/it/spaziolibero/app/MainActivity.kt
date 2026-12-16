@@ -74,6 +74,9 @@ class MainActivity : Activity() {
             gold = monetAccent ?: Color.parseColor("#B8860B")
         }
         bgOverride()?.let { cream = it }
+        // Tracker 16/12: sfondo scelto anche sulla finestra, non solo
+        // root/frame: in Impostazioni si vedeva il fondo del tema XML.
+        try { window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(cream)) } catch (e: Exception) { }
         applySystemBars()
     }
 
@@ -112,6 +115,8 @@ class MainActivity : Activity() {
     private var fabView: TextView? = null
     private val rowViews = mutableMapOf<String, Pair<LinearLayout, ImageView>>()
     private var savedScrollY = 0
+    private var settingsScrollY = 0
+    private var rebuildingSettings = false
     private lateinit var bottomNav: LinearLayout
     private var tab = "home"
     private var lastKnownAccess: Boolean? = null
@@ -392,6 +397,7 @@ class MainActivity : Activity() {
     private fun appLocale(): Locale = Locale(langCode())
     private fun t(key: String): String {
         val lang = langCode()
+        (STRINGS32[lang]?.get(key) ?: STRINGS32["en"]?.get(key))?.let { return it }
         (STRINGS31[lang]?.get(key) ?: STRINGS31["en"]?.get(key))?.let { return it }
         (STRINGS30[lang]?.get(key) ?: STRINGS30["en"]?.get(key))?.let { return it }
         (STRINGS29[lang]?.get(key) ?: STRINGS29["en"]?.get(key))?.let { return it }
@@ -427,6 +433,17 @@ class MainActivity : Activity() {
         // + plugin pilota Convertitore immagini scaricabile/verificato.
         // 1.6.14 canary interna: Step 2 plugin Editor testo avanzato
         // nel catalogo ufficiale GitHub (stessa release plugins-v1.0.0).
+        // 1.6.15 canary interna: Step 3 plugin Rinomina in massa nel
+        // catalogo + fix tracker (posizione Impostazioni, sfondo,
+        // elimina APK beta dopo aggiornamento automatico).
+        private val STRINGS32: Map<String, Map<String, String>> = mapOf(
+            "it" to mapOf("plugin_official_rename" to "Rinomina in massa", "plugin_official_rename_sub" to "Trova/sostituisci, prefisso/suffisso, numerazione, anteprima obbligatoria", "upd_apk_deleted" to "APK di aggiornamento eliminato"),
+            "en" to mapOf("plugin_official_rename" to "Batch rename", "plugin_official_rename_sub" to "Find/replace, prefix/suffix, numbering, mandatory preview", "upd_apk_deleted" to "Update APK deleted"),
+            "es" to mapOf("plugin_official_rename" to "Renombrado en masa", "plugin_official_rename_sub" to "Buscar/reemplazar, prefijo/sufijo, numeración, vista previa obligatoria", "upd_apk_deleted" to "APK de actualización eliminado"),
+            "fr" to mapOf("plugin_official_rename" to "Renommage en masse", "plugin_official_rename_sub" to "Rechercher/remplacer, préfixe/suffixe, numérotation, aperçu obligatoire", "upd_apk_deleted" to "APK de mise à jour supprimé"),
+            "de" to mapOf("plugin_official_rename" to "Massenumbenennung", "plugin_official_rename_sub" to "Suchen/Ersetzen, Präfix/Suffix, Nummerierung, Pflichtvorschau", "upd_apk_deleted" to "Update-APK gelöscht"),
+            "pt" to mapOf("plugin_official_rename" to "Renomear em massa", "plugin_official_rename_sub" to "Procurar/substituir, prefixo/sufixo, numeração, pré-visualização obrigatória", "upd_apk_deleted" to "APK de atualização eliminado")
+        )
         private val STRINGS31: Map<String, Map<String, String>> = mapOf(
             "it" to mapOf("plugin_official_text" to "Editor testo avanzato", "plugin_official_text_sub" to "Testo e codice: cerca/sostituisci, statistiche, a capo, annulla"),
             "en" to mapOf("plugin_official_text" to "Advanced text editor", "plugin_official_text_sub" to "Text and code: find/replace, stats, wrap, undo"),
@@ -1763,6 +1780,7 @@ class MainActivity : Activity() {
         initPrivileged()
         applyTheme()
         buildUi()
+        settingsScrollY = savedInstanceState?.getInt("settings_scroll", 0) ?: 0
         val restoreTab = savedInstanceState?.getString("tab") ?: "home"
         savedInstanceState?.getString("dir")?.let { currentDir = File(it) }
         showTab(restoreTab)
@@ -1786,11 +1804,13 @@ class MainActivity : Activity() {
             (startAction == Intent.ACTION_MAIN || startAction == null))
             window.decorView.postDelayed({ checkForUpdates(false) }, 1500)
         cleanupStaleMediaStoreOnce()
+        cleanupInstalledUpdateApk()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("tab", tab)
+        outState.putInt("settings_scroll", if (tab == "impostazioni" && ::scrollView.isInitialized) scrollView.scrollY else settingsScrollY)
         outState.putString("dir", currentDir.absolutePath)
         outState.putStringArrayList("selected", ArrayList(selected))
         categoryFilter?.let { outState.putString("category", it.first) }
@@ -2078,11 +2098,15 @@ class MainActivity : Activity() {
         root.addView(header)
 
         scrollView = ScrollView(this).apply { isVerticalScrollBarEnabled = prefBool("fast_scroll", true); scrollBarStyle = View.SCROLLBARS_OUTSIDE_OVERLAY;
-            setOnScrollChangeListener { _, _, _, _, _ -> pumpThumbs() }
+            setOnScrollChangeListener { _, _, scrollY, _, _ ->
+                if (tab == "impostazioni" && !rebuildingSettings) settingsScrollY = scrollY
+                pumpThumbs()
+            }
             setOnTouchListener { _, ev -> handlePullRefresh(ev) } }
         val scroll = scrollView
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setBackgroundColor(cream)
             setPadding(dp(16), dp(6), dp(16), dp(196))
         }
         scroll.addView(content)
@@ -7585,8 +7609,16 @@ class MainActivity : Activity() {
         }
     }
     private fun showSettings() {
+        // Tracker 16/12: mantieni posizione dopo ogni operazione.
+        if (tab == "impostazioni" && ::scrollView.isInitialized && !rebuildingSettings && content.childCount > 0)
+            settingsScrollY = scrollView.scrollY
+        rebuildingSettings = true
         overlay.removeAllViews(); hideFab()
         content.removeAllViews()
+        scrollView.post {
+            scrollView.scrollTo(0, settingsScrollY)
+            rebuildingSettings = false
+        }
         sectionTitle(t("appearance"))
         settingRow(t("theme") + ": " + when (themeMode) {
             "chiaro" -> t("theme_light"); "scuro" -> t("theme_dark"); else -> t("theme_system")
@@ -8089,6 +8121,23 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // Tracker 16/12: elimina APK beta dopo aggiornamento automatico.
+    // Prima dell'installer salvo percorso+versionCode target; al
+    // rientro, se la versione installata e' quella (o superiore),
+    // elimino il file scaricato e la sua riga MediaStore.
+    private fun cleanupInstalledUpdateApk() {
+        val path = prefs.getString("pending_update_apk", null) ?: return
+        val target = prefs.getLong("pending_update_code", 0L)
+        if (target <= 0L || installedVersionCode() < target) return
+        thread {
+            val f = File(path)
+            val gone = try { if (f.exists()) f.delete(); !f.exists() } catch (e: Exception) { !f.exists() }
+            if (gone) {
+                prefs.edit().remove("pending_update_apk").remove("pending_update_code").apply()
+                runOnUiThread { notifyMediaRemoved(listOf(path)); toast(t("upd_apk_deleted")) }
+            }
+        }
+    }
     private fun downloadUpdate(cand: UpdateLogic.Candidate) {
         if (updateDownloading) return
         updateDownloading = true
@@ -8207,6 +8256,9 @@ class MainActivity : Activity() {
                 }
                 if (finalDest == null || !finalDest.exists()) return@runOnUiThread
                 invalidateCache()
+                prefs.edit().putString("pending_update_apk", finalDest.absolutePath)
+                    .putLong("pending_update_code", cand.remoteCode?.toLong()
+                        ?: (installedVersionCode() + 1)).apply()
                 toast(t("upd_downloaded"), true)
                 // Scelta installer di Stefano rispettata: ACTION_VIEW senza
                 // forzare Krylo Manager. Se Krylo Manager e' il predefinito scelto da lui,
@@ -8597,7 +8649,7 @@ class MainActivity : Activity() {
             openPlugin(plugins[w], file)
         }
     }
-// Catalogo ufficiale: Convertitore immagini (Step 1) + Editor testo (Step 2).
+// Catalogo ufficiale: Convertitore (Step 1) + Editor testo (Step 2) + Rinomina in massa (Step 3).
     // Release GitHub plugins-v1.0.0 separata dalle beta Krylo: nelle
     // note NON c'e' la riga "versionCode:" che legge l'update checker,
     // quindi non viene mai proposta come aggiornamento dell'app.
@@ -8615,7 +8667,13 @@ class MainActivity : Activity() {
             "it.spaziolibero.plugin.texteditor.MainActivity",
             "Krylo-Text-Editor-1.0.0.apk",
             "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Text-Editor-1.0.0.apk",
-            "41cfb3ffb592c4bfc89f2c01932dde07176418ca2fa38dcc297bbd8d736b7a7a")
+            "41cfb3ffb592c4bfc89f2c01932dde07176418ca2fa38dcc297bbd8d736b7a7a"),
+        OfficialPlugin("plugin_official_rename", "plugin_official_rename_sub",
+            "it.spaziolibero.plugin.batchrename",
+            "it.spaziolibero.plugin.batchrename.MainActivity",
+            "Krylo-Batch-Rename-1.0.0.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Batch-Rename-1.0.0.apk",
+            "2dfc5873b5db8ba0697a57dfb9573c8d34ab14f01206899924cbf8e5ecf7073d")
     )
     private fun showPluginCatalog() {
         val installed = officialPlugins.associate { it.pkg to officialPluginInstalled(it) }
