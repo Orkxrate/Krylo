@@ -397,6 +397,7 @@ class MainActivity : Activity() {
     private fun appLocale(): Locale = Locale(langCode())
     private fun t(key: String): String {
         val lang = langCode()
+        (STRINGS37[lang]?.get(key) ?: STRINGS37["en"]?.get(key))?.let { return it }
         (STRINGS36[lang]?.get(key) ?: STRINGS36["en"]?.get(key))?.let { return it }
         (STRINGS35[lang]?.get(key) ?: STRINGS35["en"]?.get(key))?.let { return it }
         (STRINGS34[lang]?.get(key) ?: STRINGS34["en"]?.get(key))?.let { return it }
@@ -457,6 +458,18 @@ class MainActivity : Activity() {
         // passato ai plugin nell'intent e ricordato da loro.
         // 1.6.21 canary interna: Step 6 plugin Scanner documenti
         // nel catalogo ufficiale GitHub (stessa release plugins-v1.0.0).
+        // 1.6.25 canary interna: icone plugin nascoste dal launcher
+        // di sistema (nuove versioni di tutti e 6 i plugin); se ci
+        // sono plugin installati, nella bottom bar accanto a Cestino
+        // compare "Plug-in" e da li' si seleziona il plugin da aprire.
+        private val STRINGS37: Map<String, Map<String, String>> = mapOf(
+            "it" to mapOf("plugin_nav" to "Plug-in"),
+            "en" to mapOf("plugin_nav" to "Plugins"),
+            "es" to mapOf("plugin_nav" to "Complementos"),
+            "fr" to mapOf("plugin_nav" to "Extensions"),
+            "de" to mapOf("plugin_nav" to "Plugins"),
+            "pt" to mapOf("plugin_nav" to "Plugins")
+        )
         private val STRINGS36: Map<String, Map<String, String>> = mapOf(
             "it" to mapOf("plugin_official_scanner" to "Scanner documenti", "plugin_official_scanner_sub" to "Fotocamera o immagini in PDF multipagina o JPG, niente OCR"),
             "en" to mapOf("plugin_official_scanner" to "Document scanner", "plugin_official_scanner_sub" to "Camera or images to multi-page PDF or JPG, no OCR"),
@@ -2242,18 +2255,27 @@ class MainActivity : Activity() {
 
     private fun buildBottomNav() {
         bottomNav.removeAllViews()
-        for ((key, icon, title) in listOf(
+        val navItems = mutableListOf(
             Triple("home", R.drawable.ic_home, t("home")), Triple("file", R.drawable.ic_folder, t("file")),
             Triple("pulizia", R.drawable.ic_clean, t("clean")), Triple("cestino", R.drawable.ic_trash, t("trash")),
             Triple("impostazioni", R.drawable.ic_settings, t("settings"))
-        )) {
+        )
+        // "Plug-in" accanto a Cestino, solo se ci sono plugin
+        // installati (le loro icone non stanno piu' nel launcher):
+        // tocco = selezione del plugin installato da aprire.
+        if (kryloPlugins().isNotEmpty())
+            navItems.add(4, Triple("plugin", R.drawable.ic_plugin, t("plugin_nav")))
+        for ((key, icon, title) in navItems) {
             val active = tab == key
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
                 setPadding(dp(2), dp(6), dp(2), dp(4)); minimumHeight = dp(52)
                 if (active) background = rounded(accentSoft, 14)
                 pressFeedback(this)
-                setOnClickListener { if (tab != key) haptic(this); showTab(key) }
+                setOnClickListener {
+                    haptic(this)
+                    if (key == "plugin") showPlugins() else showTab(key)
+                }
             }
             item.addView(ImageView(this).apply {
                 setImageResource(icon); setColorFilter(if (active) gold else muted)
@@ -2427,6 +2449,9 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         inForeground = true
+        // Rientro nell'app (es. dopo installazione/disinstallazione
+        // di un plugin): la voce Plug-in in bottom bar si aggiorna.
+        if (::content.isInitialized) buildBottomNav()
         val now = hasAccess()
         val before = lastKnownAccess
         lastKnownAccess = now
@@ -8723,39 +8748,39 @@ class MainActivity : Activity() {
         OfficialPlugin("plugin_official_image", "plugin_official_image_sub",
             "it.spaziolibero.plugin.imageconverter",
             "it.spaziolibero.plugin.imageconverter.MainActivity",
-            "Krylo-Image-Converter-1.0.5.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Image-Converter-1.0.5.apk",
-            "91c00c6f717a1c5d0a7db7e9ecaadaac61b4bc3358c28909a2899f69b08f2f55", "1.0.5", 6),
+            "Krylo-Image-Converter-1.0.6.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Image-Converter-1.0.6.apk",
+            "f055eee6e46e2cfae681ac3ed7a2d32754b4c956bac7e747a8b1f13a32976706", "1.0.6", 7),
         OfficialPlugin("plugin_official_text", "plugin_official_text_sub",
             "it.spaziolibero.plugin.texteditor",
             "it.spaziolibero.plugin.texteditor.MainActivity",
-            "Krylo-Text-Editor-1.0.4.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Text-Editor-1.0.4.apk",
-            "6134cdb8b24aa439d1a6cc89cfca6ef5b15a411a1729549f851d52de726f3a93", "1.0.5", 6),
+            "Krylo-Text-Editor-1.0.5.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Text-Editor-1.0.5.apk",
+            "0ac634b61adcf45695fabbe969bd34de5b49ab774fd1bd1479f24d72a5cde031", "1.0.5", 6),
         OfficialPlugin("plugin_official_rename", "plugin_official_rename_sub",
             "it.spaziolibero.plugin.batchrename",
             "it.spaziolibero.plugin.batchrename.MainActivity",
-            "Krylo-Batch-Rename-1.0.5.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Batch-Rename-1.0.5.apk",
-            "fd3a2425ce5a1681eb0d081eed75c75551947c729cc5f78931947aac38a8f99f", "1.0.5", 6),
+            "Krylo-Batch-Rename-1.0.6.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Batch-Rename-1.0.6.apk",
+            "0342d0fd8b6baa3cff849977bd07b082e80a83997f19872c9192ca989da1e804", "1.0.6", 7),
         OfficialPlugin("plugin_official_audio", "plugin_official_audio_sub",
             "it.spaziolibero.plugin.audioextractor",
             "it.spaziolibero.plugin.audioextractor.MainActivity",
-            "Krylo-Audio-Extractor-1.0.4.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Audio-Extractor-1.0.4.apk",
-            "e12c25332a4b449cbe9a57c3676ee709df2bd9124d9a47dc1fb8578cb1bbab35", "1.0.5", 6),
+            "Krylo-Audio-Extractor-1.0.5.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Audio-Extractor-1.0.5.apk",
+            "d06a0839650f2c373af93ce22b860526394951121aabf42dbaee54c885666bd1", "1.0.5", 6),
         OfficialPlugin("plugin_official_backup", "plugin_official_backup_sub",
             "it.spaziolibero.plugin.folderbackup",
             "it.spaziolibero.plugin.folderbackup.MainActivity",
-            "Krylo-Folder-Backup-1.0.3.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Folder-Backup-1.0.3.apk",
-            "41a72ef3652f98e99d41d35727b110a973e94deddeb006c23e2750be1ab9f778", "1.0.3", 4),
+            "Krylo-Folder-Backup-1.0.4.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Folder-Backup-1.0.4.apk",
+            "1015c2e62cf4a5029dcca6b362f9234037d84c732055b17be4d37bcb1b9ff91d", "1.0.4", 5),
         OfficialPlugin("plugin_official_scanner", "plugin_official_scanner_sub",
             "it.spaziolibero.plugin.documentscanner",
             "it.spaziolibero.plugin.documentscanner.MainActivity",
-            "Krylo-Document-Scanner-1.0.1.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Document-Scanner-1.0.1.apk",
-            "e8b3816f096920b0df86fffa547a62001f4fb89ebab976ba62b7925a78bdd37c", "1.0.1", 2)
+            "Krylo-Document-Scanner-1.0.2.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Document-Scanner-1.0.2.apk",
+            "9dc4bca710930caed35874dd9d2267f284e3871d643f1aba811605f8ec926a0b", "1.0.2", 3)
     )
     private fun showPluginCatalog() {
         val states = officialPlugins.associate { it.pkg to officialPluginState(it) }
