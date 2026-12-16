@@ -42,8 +42,23 @@ the system picker) or from the launcher. No permissions, no internet.
 - APK: `Krylo-Batch-Rename-1.0.0.apk`
 - SHA-256: `2dfc5873b5db8ba0697a57dfb9573c8d34ab14f01206899924cbf8e5ecf7073d`
 
+### Krylo Audio Extractor 1.0.0
+Extract the audio track from a video: original track without
+re-encoding (AAC, AMR, Opus, Vorbis, FLAC) for identical quality, or
+AAC .m4a transcoding (96/128/192 kbps) for codecs that cannot be
+remuxed such as MP3 or AC3, when the phone can decode them. Multiple
+audio tracks are listed and selectable. Open it from Krylo Manager
+(⋮ menu on a video → “Open with Krylo Manager plugin”) or from the
+launcher. No permissions, no internet. The result is verified
+(readable audio track, non-empty) before saving to Download; the
+original is never touched.
+
+- Package: `it.spaziolibero.plugin.audioextractor`
+- APK: `Krylo-Audio-Extractor-1.0.0.apk`
+- SHA-256: `f738b27e1c048b833be079ec92a65b5a7c7329577426704d5bf9b095b27dfc07`
+
 ## Planned (one at a time, after real-device testing)
-Audio extractor, folder backup, document scanner.
+Folder backup, document scanner.
 
 ## Plugin contract
 A Krylo Manager plugin declares an exported activity with:
