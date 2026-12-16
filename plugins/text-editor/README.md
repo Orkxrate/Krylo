@@ -15,11 +15,11 @@ Official Krylo Manager plugin (Step 2): advanced text and code editor.
   read-only, so use “Save copy” there.
 - Binary files and files over 5 MB are refused honestly, not opened halfway.
 
-- Coherent Krylo Manager Monet UI (header, rounded cards, pills), following the theme chosen in Krylo Manager (system/light/dark and background, remembered for launcher starts), non-immersive window with correct system insets (header never overlaps the status bar).
+- Coherent Krylo Manager Monet UI (header, rounded cards, pills), following the theme, language and background chosen in Krylo Manager, including launcher starts, non-immersive window with correct system insets (header never overlaps the status bar).
 
-Package: `it.spaziolibero.plugin.texteditor` · Version 1.0.3
+Package: `it.spaziolibero.plugin.texteditor` · Version 1.0.4
 Source: `app/src/main/java/it/spaziolibero/plugin/texteditor/MainActivity.kt`
-APK: `Krylo-Text-Editor-1.0.3.apk`
-SHA-256: `d0d7cfa6dc0348f737ca113f2e65e616290d2d2459591eeaafdf09388a60f5b1`
+APK: `Krylo-Text-Editor-1.0.4.apk`
+SHA-256: `6134cdb8b24aa439d1a6cc89cfca6ef5b15a411a1729549f851d52de726f3a93`
 
 Support: app.krylo@gmail.com
