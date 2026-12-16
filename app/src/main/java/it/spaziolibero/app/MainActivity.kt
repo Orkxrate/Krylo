@@ -397,6 +397,7 @@ class MainActivity : Activity() {
     private fun appLocale(): Locale = Locale(langCode())
     private fun t(key: String): String {
         val lang = langCode()
+        (STRINGS34[lang]?.get(key) ?: STRINGS34["en"]?.get(key))?.let { return it }
         (STRINGS33[lang]?.get(key) ?: STRINGS33["en"]?.get(key))?.let { return it }
         (STRINGS32[lang]?.get(key) ?: STRINGS32["en"]?.get(key))?.let { return it }
         (STRINGS31[lang]?.get(key) ?: STRINGS31["en"]?.get(key))?.let { return it }
@@ -442,6 +443,18 @@ class MainActivity : Activity() {
         // 1.6.17 canary interna: UI Monet coerente Krylo in tutti
         // i 4 plugin (header/schede/pills/icone), catalogo aggiornato
         // alle nuove versioni plugin, nessuna funzione cambiata.
+        // 1.6.18 canary interna: Step 5 plugin Backup cartelle nel
+        // catalogo ufficiale GitHub (stessa release plugins-v1.0.0) +
+        // fix inset plugin: finestra non full immersive in tutti i
+        // 5 plugin, header non piu' accavallato alla status bar.
+        private val STRINGS34: Map<String, Map<String, String>> = mapOf(
+            "it" to mapOf("plugin_official_backup" to "Backup cartelle", "plugin_official_backup_sub" to "ZIP ricorsivo in Download con verifica, ripristino senza sovrascrivere"),
+            "en" to mapOf("plugin_official_backup" to "Folder backup", "plugin_official_backup_sub" to "Recursive ZIP to Download with verification, restore without overwriting"),
+            "es" to mapOf("plugin_official_backup" to "Copia de carpetas", "plugin_official_backup_sub" to "ZIP recursivo en Descargas con verificación, restauración sin sobrescribir"),
+            "fr" to mapOf("plugin_official_backup" to "Sauvegarde de dossiers", "plugin_official_backup_sub" to "ZIP récursif dans Téléchargements avec vérification, restauration sans écraser"),
+            "de" to mapOf("plugin_official_backup" to "Ordner-Backup", "plugin_official_backup_sub" to "Rekursives ZIP in Downloads mit Prüfung, Wiederherstellung ohne Überschreiben"),
+            "pt" to mapOf("plugin_official_backup" to "Backup de pastas", "plugin_official_backup_sub" to "ZIP recursivo em Downloads com verificação, restauro sem substituir")
+        )
         private val STRINGS33: Map<String, Map<String, String>> = mapOf(
             "it" to mapOf("plugin_official_audio" to "Estrattore audio", "plugin_official_audio_sub" to "Audio da video: originale senza ricodifica o AAC .m4a"),
             "en" to mapOf("plugin_official_audio" to "Audio extractor", "plugin_official_audio_sub" to "Audio from video: original without re-encoding or AAC .m4a"),
@@ -8664,7 +8677,8 @@ class MainActivity : Activity() {
         }
     }
 // Catalogo ufficiale: Convertitore (Step 1) + Editor testo (Step 2)
-    // + Rinomina in massa (Step 3) + Estrattore audio (Step 4).
+    // + Rinomina in massa (Step 3) + Estrattore audio (Step 4)
+    // + Backup cartelle (Step 5).
     // Release GitHub plugins-v1.0.0 separata dalle beta Krylo: nelle
     // note NON c'e' la riga "versionCode:" che legge l'update checker,
     // quindi non viene mai proposta come aggiornamento dell'app.
@@ -8674,27 +8688,33 @@ class MainActivity : Activity() {
         OfficialPlugin("plugin_official_image", "plugin_official_image_sub",
             "it.spaziolibero.plugin.imageconverter",
             "it.spaziolibero.plugin.imageconverter.MainActivity",
-            "Krylo-Image-Converter-1.0.2.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Image-Converter-1.0.2.apk",
-            "8ed8839af9e08fa80fedd60d5bf97488a1c3e3ad0d78829dc54aa89e6ab0b253"),
+            "Krylo-Image-Converter-1.0.3.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Image-Converter-1.0.3.apk",
+            "edf18653becefc6adca11edc2187e8e1eb9269ecd283eb6bfc9f7c0f72decd43"),
         OfficialPlugin("plugin_official_text", "plugin_official_text_sub",
             "it.spaziolibero.plugin.texteditor",
             "it.spaziolibero.plugin.texteditor.MainActivity",
-            "Krylo-Text-Editor-1.0.1.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Text-Editor-1.0.1.apk",
-            "2cddda914be832e9b37ea04bd6c82810894887dbfe8606badbb9ac23f327c163"),
+            "Krylo-Text-Editor-1.0.2.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Text-Editor-1.0.2.apk",
+            "e5b2f616df6039723b476086e5264d0a577ccbe86034f16852cdd35bf9c4d15c"),
         OfficialPlugin("plugin_official_rename", "plugin_official_rename_sub",
             "it.spaziolibero.plugin.batchrename",
             "it.spaziolibero.plugin.batchrename.MainActivity",
-            "Krylo-Batch-Rename-1.0.1.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Batch-Rename-1.0.1.apk",
-            "b9f7b4c18e10f80a3e429ca076c4d30747d01e5554e374aa89759b4da140e0b0"),
+            "Krylo-Batch-Rename-1.0.2.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Batch-Rename-1.0.2.apk",
+            "c47d761d95a1035afb0764cad7f920a0225e79ae679ed53ffd39bc852ffc4c8e"),
         OfficialPlugin("plugin_official_audio", "plugin_official_audio_sub",
             "it.spaziolibero.plugin.audioextractor",
             "it.spaziolibero.plugin.audioextractor.MainActivity",
-            "Krylo-Audio-Extractor-1.0.1.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Audio-Extractor-1.0.1.apk",
-            "d1a3978e4d31656012127e64e9e09f751428ee2cc67d1d05177ceef0a170cfe7")
+            "Krylo-Audio-Extractor-1.0.2.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Audio-Extractor-1.0.2.apk",
+            "59a9baed8de17e5bd7792feeafd3b073cd6b7f41e2f4c7b4874944393e9c9135"),
+        OfficialPlugin("plugin_official_backup", "plugin_official_backup_sub",
+            "it.spaziolibero.plugin.folderbackup",
+            "it.spaziolibero.plugin.folderbackup.MainActivity",
+            "Krylo-Folder-Backup-1.0.0.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Folder-Backup-1.0.0.apk",
+            "2b55b7f47aed4c63ee57d09e1c7291c61c7b6398fb48fa044011e5967e0da06c")
     )
     private fun showPluginCatalog() {
         val installed = officialPlugins.associate { it.pkg to officialPluginInstalled(it) }
