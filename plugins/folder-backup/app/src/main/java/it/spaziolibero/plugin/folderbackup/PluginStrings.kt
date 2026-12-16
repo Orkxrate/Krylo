@@ -38,7 +38,9 @@ object PluginStrings {
         return en
     }
 
-    private val placeholder = Regex("""\{(\d+)}""")
+    // \} escapata: su Android (ICU) una } non escapata e' PatternSyntaxException
+    // e faceva crashare il plugin all'avvio (ExceptionInInitializerError).
+    private val placeholder = Regex("""\{(\d+)\}""")
 
     /** Ordine fisso: spagnolo, francese, tedesco, portoghese. */
     private fun t(es: String, fr: String, de: String, pt: String) =
