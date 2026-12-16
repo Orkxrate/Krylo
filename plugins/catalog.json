@@ -24,6 +24,18 @@
       "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Text-Editor-1.0.0.apk",
       "versionCode": 1,
       "versionName": "1.0.0"
+    },
+    {
+      "apk": "Krylo-Batch-Rename-1.0.0.apk",
+      "description": "Batch rename files in a folder: find/replace, prefix/suffix, numbering, mandatory preview, collisions skipped. No permissions, no internet; folder chosen with the system picker.",
+      "id": "batch-rename",
+      "name": "Krylo Batch Rename",
+      "package": "it.spaziolibero.plugin.batchrename",
+      "sha256": "2dfc5873b5db8ba0697a57dfb9573c8d34ab14f01206899924cbf8e5ecf7073d",
+      "size": 721729,
+      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Batch-Rename-1.0.0.apk",
+      "versionCode": 1,
+      "versionName": "1.0.0"
     }
   ]
 }
