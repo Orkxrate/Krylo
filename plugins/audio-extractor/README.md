@@ -17,11 +17,12 @@ Official Krylo Manager plugin (Step 4): extract audio from video.
   The original video is never touched.
 - No permissions, no internet.
 
-- Coherent Krylo Manager Monet UI (light/dark system colors, header, rounded cards, pills).
+- Coherent Krylo Manager Monet UI (light/dark system colors, header, rounded cards, pills), non-immersive window
+with correct system insets (header never overlaps the status bar).
 
-Package: `it.spaziolibero.plugin.audioextractor` · Version 1.0.1
+Package: `it.spaziolibero.plugin.audioextractor` · Version 1.0.2
 Source: `app/src/main/java/it/spaziolibero/plugin/audioextractor/MainActivity.kt`
-APK: `Krylo-Audio-Extractor-1.0.1.apk`
-SHA-256: `d1a3978e4d31656012127e64e9e09f751428ee2cc67d1d05177ceef0a170cfe7`
+APK: `Krylo-Audio-Extractor-1.0.2.apk`
+SHA-256: `59a9baed8de17e5bd7792feeafd3b073cd6b7f41e2f4c7b4874944393e9c9135`
 
 Support: app.krylo@gmail.com
