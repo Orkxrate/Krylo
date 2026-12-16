@@ -1,6 +1,6 @@
 # Krylo Manager
 
-Honest file manager and cleaner for Android. No ads, no tracking, no internet permission.
+Honest file manager and cleaner for Android. No ads, no tracking. In the public beta, internet permission is used only for GitHub update checks (can be turned off in Settings); canary builds are internal and never published.
 
 ## Features
 - Categories with real counts, fast search, multi-select
@@ -15,7 +15,8 @@ Honest file manager and cleaner for Android. No ads, no tracking, no internet pe
 - Root support for Android/data and Android/obb (optional)
 
 ## Channels
-- **Beta / Canary**: frequent pre-releases for testing
+- **Beta**: public pre-releases on GitHub with automatic update checks
+- **Canary**: internal test builds, never published
 - **Stable**: tested releases
 
 ## Support
