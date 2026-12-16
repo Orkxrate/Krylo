@@ -23,7 +23,6 @@ import android.widget.TextView
 import android.widget.Toast
 import java.io.File
 import java.nio.ByteBuffer
-import java.util.Locale
 import kotlin.concurrent.thread
 
 /**
@@ -64,22 +63,37 @@ class MainActivity : Activity() {
     private val bitrateBtns = mutableMapOf<Int, Button>()
     private val trackBtns = mutableListOf<Button>()
 
-    private val itLang get() = Locale.getDefault().language == "it"
-    private fun s(it: String, en: String) = if (itLang) it else en
+    // Lingua scelta in Krylo Manager (ui.language), non quella del
+    // telefono: traduzioni es/fr/de/pt in PluginStrings.
+    private fun s(it: String, en: String) = PluginStrings.translate(ui.language, it, en)
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_LONG).show()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // ui prima di tutto: s() legge ui.language e buildUi usa
+        // tema/sfondo Krylo gia' risolti da KryloUi.
         ui = KryloUi(this)
         buildUi()
         handleIntent(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Tema/lingua/sfondo Krylo cambiati mentre eravamo in
+        // background: ricrea per applicarli (mai a estrazione in
+        // corso, non si perde il lavoro in atto).
+        if (KryloUi.appearanceChanged(this) && !busy) recreate()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (!busy) handleIntent(intent)
+        // Se l'aspetto Krylo e' cambiato, recreate() rilegge il
+        // nuovo intent in onCreate (file incluso); altrimenti
+        // gestisci subito il nuovo file.
+        if (KryloUi.appearanceChanged(this) && !busy) recreate()
+        else if (!busy) handleIntent(intent)
     }
 
     private fun handleIntent(intent: Intent?) {
