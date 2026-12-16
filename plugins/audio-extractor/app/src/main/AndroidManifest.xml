@@ -3,6 +3,10 @@
     xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Nessun permesso, nessun internet: video dal selettore/Krylo,
          salvataggio in Download tramite MediaStore. -->
+    <queries>
+        <provider android:authorities="it.spaziolibero.app.pluginsettings" />
+        <package android:name="it.spaziolibero.app" />
+    </queries>
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
