@@ -397,6 +397,7 @@ class MainActivity : Activity() {
     private fun appLocale(): Locale = Locale(langCode())
     private fun t(key: String): String {
         val lang = langCode()
+        (STRINGS36[lang]?.get(key) ?: STRINGS36["en"]?.get(key))?.let { return it }
         (STRINGS35[lang]?.get(key) ?: STRINGS35["en"]?.get(key))?.let { return it }
         (STRINGS34[lang]?.get(key) ?: STRINGS34["en"]?.get(key))?.let { return it }
         (STRINGS33[lang]?.get(key) ?: STRINGS33["en"]?.get(key))?.let { return it }
@@ -454,6 +455,16 @@ class MainActivity : Activity() {
         // plugin vecchi, quindi il fix inset non arrivava mai);
         // tema scelto in Krylo (sistema/chiaro/scuro + sfondo)
         // passato ai plugin nell'intent e ricordato da loro.
+        // 1.6.21 canary interna: Step 6 plugin Scanner documenti
+        // nel catalogo ufficiale GitHub (stessa release plugins-v1.0.0).
+        private val STRINGS36: Map<String, Map<String, String>> = mapOf(
+            "it" to mapOf("plugin_official_scanner" to "Scanner documenti", "plugin_official_scanner_sub" to "Fotocamera o immagini in PDF multipagina o JPG, niente OCR"),
+            "en" to mapOf("plugin_official_scanner" to "Document scanner", "plugin_official_scanner_sub" to "Camera or images to multi-page PDF or JPG, no OCR"),
+            "es" to mapOf("plugin_official_scanner" to "Escáner de documentos", "plugin_official_scanner_sub" to "Cámara o imágenes a PDF de varias páginas o JPG, sin OCR"),
+            "fr" to mapOf("plugin_official_scanner" to "Scanner de documents", "plugin_official_scanner_sub" to "Appareil photo ou images en PDF multipage ou JPG, sans OCR"),
+            "de" to mapOf("plugin_official_scanner" to "Dokumentenscanner", "plugin_official_scanner_sub" to "Kamera oder Bilder als mehrseitige PDF oder JPG, kein OCR"),
+            "pt" to mapOf("plugin_official_scanner" to "Scanner de documentos", "plugin_official_scanner_sub" to "Câmara ou imagens em PDF multipágina ou JPG, sem OCR")
+        )
         private val STRINGS35: Map<String, Map<String, String>> = mapOf(
             "it" to mapOf("plugin_update_available" to "Aggiornamento disponibile: %1\$s \u2192 %2\$s, tocca per aggiornare"),
             "en" to mapOf("plugin_update_available" to "Update available: %1\$s \u2192 %2\$s, tap to update"),
@@ -8701,7 +8712,7 @@ class MainActivity : Activity() {
     }
 // Catalogo ufficiale: Convertitore (Step 1) + Editor testo (Step 2)
     // + Rinomina in massa (Step 3) + Estrattore audio (Step 4)
-    // + Backup cartelle (Step 5).
+    // + Backup cartelle (Step 5) + Scanner documenti (Step 6).
     // Release GitHub plugins-v1.0.0 separata dalle beta Krylo: nelle
     // note NON c'e' la riga "versionCode:" che legge l'update checker,
     // quindi non viene mai proposta come aggiornamento dell'app.
@@ -8738,7 +8749,13 @@ class MainActivity : Activity() {
             "it.spaziolibero.plugin.folderbackup.MainActivity",
             "Krylo-Folder-Backup-1.0.2.apk",
             "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Folder-Backup-1.0.2.apk",
-            "18a4fd8682c067482015d490e0061eb3babfa81b67fa3c346dacbca255beb345", "1.0.2", 3)
+            "18a4fd8682c067482015d490e0061eb3babfa81b67fa3c346dacbca255beb345", "1.0.2", 3),
+        OfficialPlugin("plugin_official_scanner", "plugin_official_scanner_sub",
+            "it.spaziolibero.plugin.documentscanner",
+            "it.spaziolibero.plugin.documentscanner.MainActivity",
+            "Krylo-Document-Scanner-1.0.0.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Document-Scanner-1.0.0.apk",
+            "01159feeb84f27ab6df113d9ab474b8a6cd996d96de36d533491b0f4e27314ce", "1.0.0", 1)
     )
     private fun showPluginCatalog() {
         val states = officialPlugins.associate { it.pkg to officialPluginState(it) }
