@@ -25,6 +25,11 @@
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
+        <intent>
+            <action android:name="it.spaziolibero.app.action.PLUGIN" />
+            <category android:name="android.intent.category.DEFAULT" />
+        </intent>
+        <package android:name="it.spaziolibero.plugin.imageconverter" />
     </queries>
 
     <application
