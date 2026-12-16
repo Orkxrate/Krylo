@@ -14,6 +14,13 @@ Honest file manager and cleaner for Android. No ads, no tracking. In the public 
 - PDF annotations (highlight, underline, ink, free text, sticky notes) saved as native PDF annotations on a copy, preserving selectable text, links and forms
 - Root support for Android/data and Android/obb (optional)
 
+## Plugins
+Optional official plugins are separate APKs, downloadable from the
+[plugins-v1.0.0 release](https://github.com/Orkxrate/Krylo/releases/tag/plugins-v1.0.0)
+and listed in [`plugins/`](plugins/README.md) with a machine-readable
+[`plugins/catalog.json`](plugins/catalog.json). First plugin: Krylo Image
+Converter (convert/resize/compress JPEG/PNG/WebP, no permissions).
+
 ## Channels
 - **Beta**: public pre-releases on GitHub with automatic update checks
 - **Canary**: internal test builds, never published
