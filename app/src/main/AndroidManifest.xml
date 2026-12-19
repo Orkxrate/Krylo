@@ -5,8 +5,14 @@
 
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
+    <!-- WRITE fino ad API 29 inclusa: su Android 10 con
+         requestLegacyExternalStorage="true" serve per scrivere nello
+         storage condiviso con File API (maxSdk 28 la rendeva
+         ingrantibile proprio su API 29, dove hasAccess la richiede:
+         vedi integrazione MainActivity). Da API 30 in poi è senza
+         effetto per target 30+: lì vale MANAGE_EXTERNAL_STORAGE. -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="28" />
+        android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -65,15 +71,24 @@
                  application/octet-stream e percorso content:// senza
                  estensione: senza, Krylo Manager spariva dal selettore APK
                  (screenshot Stefano 15/12). Krylo Manager lo gestisce davvero:
-                 rileva il nome reale, installa gli APK, salva il resto
-                 in Download senza loop.
+                 rileva il nome reale, installa gli APK e apre
+                 l'originale (o cache privata) senza copie in Download.
                  Aggiunti archivi non-ZIP, codice/JSON/XML e split APK
                  che prima mancavano. -->
             <intent-filter android:label="Krylo Manager">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
+                <!-- Solo content://, niente schema file. Da Android 7
+                     le app legittime condividono via content:// con
+                     grant (file:// verso altre app è vietato ai
+                     mittenti target 24+); accettare file:// lasciava
+                     far copiare in Download anche file privati di
+                     Krylo (filesDir) da un intent ostile. ATTENZIONE:
+                     questo non basta da solo, un intent ESPLICITO o
+                     SEND con EXTRA_STREAM file:// arriva comunque a
+                     MainActivity esportata: lì va scartato ogni URI
+                     con scheme != content (integrazione Main). -->
                 <data android:scheme="content" />
-                <data android:scheme="file" />
                 <data android:mimeType="image/*" />
                 <data android:mimeType="audio/*" />
                 <data android:mimeType="video/*" />
@@ -101,7 +116,6 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" />
-                <data android:scheme="file" />
                 <data android:host="*" />
                 <data android:mimeType="*/*" />
                 <data android:pathPattern=".*\\.apks" />

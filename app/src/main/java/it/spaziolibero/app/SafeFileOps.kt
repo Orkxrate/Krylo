@@ -6,7 +6,9 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.Base64
 import java.util.UUID
 
 /**
@@ -56,7 +58,12 @@ object SafeFileOps {
                 return !existsNoFollow(file)
             }
             var ok = true
-            file.listFiles()?.forEach { if (!deleteTree(it)) ok = false }
+            // listFiles null = cartella illeggibile: non dichiarare successo.
+            // I figli symlink ricadono nel ramo sopra: si cancella il link,
+            // mai il target (verificato da test su file/cartella esterni).
+            val children = file.listFiles()
+            if (children == null) ok = false
+            children?.forEach { if (!deleteTree(it)) ok = false }
             Files.deleteIfExists(file.toPath())
             ok && !existsNoFollow(file)
         } catch (_: Exception) {
@@ -171,6 +178,128 @@ object SafeFileOps {
         }
     }
 
+    // Backup di overwrite: il nome di destinazione e' codificato nel nome
+    // del backup (Base64 URL-safe), cosi' dopo un crash lo sweeper sa dove
+    // ripristinarlo senza sidecar. Nomi troppo lunghi per il filesystem:
+    // nome legacy + sidecar ".meta" scritto (e fsync) PRIMA di spostare la
+    // destinazione nel backup. Backup senza nome decodificabile/meta
+    // (legacy o root) = ambiguo: lo sweeper non lo cancella mai.
+    private const val BACKUP_PREFIX = ".krylo-backup-"
+    private const val BACKUP_ENCODED_MAX = 160
+
+    private fun isBackupName(name: String): Boolean =
+        name.startsWith(BACKUP_PREFIX) || name.startsWith(".krylo-root-backup-")
+
+    private fun validDestName(name: String): Boolean =
+        name.isNotBlank() && name != "." && name != ".." &&
+            !name.contains('/') && !name.contains('\\') && !name.contains('\u0000')
+
+    /** Sidecar con il nome di destinazione di un backup. Per MainActivity (path root). */
+    fun writeBackupMeta(backup: File, destName: String): Boolean {
+        if (!validDestName(destName)) return false
+        return try {
+            FileOutputStream(File(backup.parentFile, backup.name + ".meta")).use { out ->
+                out.write(destName.toByteArray(Charsets.UTF_8))
+                out.flush()
+                try { out.channel.force(true) } catch (_: Exception) { }
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Nome di destinazione codificato nel backup o nel suo sidecar; null se ambiguo. */
+    fun backupDestName(backup: File): String? {
+        val name = backup.name
+        if (name.startsWith(BACKUP_PREFIX) && name.endsWith(".tmp")) {
+            val body = name.removePrefix(BACKUP_PREFIX).removeSuffix(".tmp")
+            val dot = body.lastIndexOf('.')
+            if (dot > 0) {
+                try {
+                    val decoded = String(
+                        Base64.getUrlDecoder().decode(body.substring(0, dot)),
+                        Charsets.UTF_8
+                    )
+                    if (validDestName(decoded)) return decoded
+                } catch (_: Exception) { }
+            }
+        }
+        val meta = File(backup.parentFile, name + ".meta")
+        if (meta.isFile && !isSymlink(meta) && meta.length() in 1..4096) {
+            try {
+                val decoded = meta.readText(Charsets.UTF_8).trim()
+                if (validDestName(decoded)) return decoded
+            } catch (_: Exception) { }
+        }
+        return null
+    }
+
+    /** Crea nome backup per [dest]; ritorna backup + eventuale sidecar gia' scritto. */
+    private fun newBackupFile(dir: File, dest: File): Pair<File, File?> {
+        val encoded = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(dest.name.toByteArray(Charsets.UTF_8))
+        while (true) {
+            if (encoded.length <= BACKUP_ENCODED_MAX) {
+                val candidate = File(dir, "$BACKUP_PREFIX$encoded.${UUID.randomUUID()}.tmp")
+                if (!existsNoFollow(candidate)) return candidate to null
+            } else {
+                val candidate = File(dir, "$BACKUP_PREFIX${UUID.randomUUID()}.tmp")
+                if (!existsNoFollow(candidate)) {
+                    val meta = File(dir, candidate.name + ".meta")
+                    if (!existsNoFollow(meta) && writeBackupMeta(candidate, dest.name)) {
+                        return candidate to meta
+                    }
+                    deleteTree(meta)
+                }
+            }
+        }
+    }
+
+    private fun deleteBackupAndMeta(backup: File, meta: File?) {
+        deleteTree(backup)
+        if (meta != null && !existsNoFollow(backup)) deleteTree(meta)
+    }
+
+    /**
+     * Rename atomico sorgente -> staging unico in [destDir]. ATOMIC_MOVE
+     * riesce solo come rename vero (stesso filesystem): se non e'
+     * possibile lancia e si torna null, senza copie parziali. Il nome
+     * staging e' un UUID pre-verificato libero; il commit successivo
+     * verso il nome definitivo e' no-replace (commitStaging).
+     */
+    private fun tryAtomicRenameToStaging(source: File, destDir: File, prefix: String): File? {
+        val staging = stagingFile(destDir, prefix)
+        return try {
+            Files.move(source.toPath(), staging.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            if (existsNoFollow(staging) && !existsNoFollow(source)) staging else null
+        } catch (_: Exception) {
+            // Spostato nonostante l'eccezione: lo staging e' l'unica copia.
+            if (existsNoFollow(staging) && !existsNoFollow(source)) staging else null
+        }
+    }
+
+    /**
+     * Ultima spiaggia se un rollback fallisce: rinomina lo staging (unica
+     * copia) in backup codificato per [original], cosi' lo sweeper puo'
+     * ripristinarlo invece di rimuoverlo come residuo .tmp vecchio.
+     */
+    private fun rescueAsBackup(staging: File, original: File): Boolean {
+        val dir = original.parentFile ?: return false
+        return try {
+            val (backup, meta) = newBackupFile(dir, original)
+            try {
+                Files.move(staging.toPath(), backup.toPath())
+                existsNoFollow(backup)
+            } catch (e: Exception) {
+                if (meta != null && !existsNoFollow(backup)) deleteTree(meta)
+                throw e
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     /**
      * Commit di uno staging già verificato.
      *
@@ -201,24 +330,31 @@ object SafeFileOps {
                 false
             }
         }
-        val backup = stagingFile(dir, "backup")
+        val (backup, meta) = newBackupFile(dir, dest)
         return try {
             Files.move(dest.toPath(), backup.toPath())
             try {
+                // No-replace: se un processo esterno ha ricreato dest nella
+                // finestra, si fallisce senza sovrascriverlo; il backup
+                // resta (nome codificato/meta) e lo sweeper lo segnala
+                // come ambiguo invece di cancellarlo.
                 Files.move(staging.toPath(), dest.toPath())
             } catch (e: Exception) {
                 // Rollback: la vecchia destinazione deve tornare al suo posto.
                 if (!existsNoFollow(dest) && existsNoFollow(backup)) {
                     Files.move(backup.toPath(), dest.toPath())
+                    if (meta != null && !existsNoFollow(backup)) deleteTree(meta)
                 }
                 throw e
             }
             // Commit riuscito: solo ora il vecchio contenuto può sparire.
             // Se la pulizia del backup fallisce resta un file nascosto, ma
             // la nuova destinazione è integra e non va dichiarata fallita.
-            deleteTree(backup)
+            deleteBackupAndMeta(backup, meta)
             existsNoFollow(dest)
         } catch (_: Exception) {
+            // Backup mai creato: il sidecar orfano non serve.
+            if (meta != null && !existsNoFollow(backup)) deleteTree(meta)
             false
         }
     }
@@ -265,9 +401,47 @@ object SafeFileOps {
             } else {
                 uniqueName(destDir, preferredName, reservedNames)
             }
-            val dest = File(destDir, destName)
+            var dest = File(destDir, destName)
             if (isSameOrInside(dest, source) && canonical(dest) == canonical(source)) {
                 return@synchronized PasteResult(false)
+            }
+
+            // Taglio senza overwrite: prima rename atomico (stesso
+            // filesystem, inode preservato, nessuna copia/hash). Commit
+            // verso il nome libero no-replace; se il nome viene occupato
+            // nel frattempo si riprova con un altro nome libero. Se il
+            // rename atomico non e' possibile (filesystem diversi) si
+            // cade nel percorso copia verificata + cancella sotto.
+            if (isCut && !overwrite && !selfCopy) {
+                val staged = tryAtomicRenameToStaging(source, destDir, "paste")
+                if (staged != null) {
+                    var attempts = 0
+                    while (attempts < 100) {
+                        attempts++
+                        if (attempts > 1) {
+                            dest = File(destDir, uniqueName(destDir, preferredName, reservedNames))
+                        }
+                        if (commitStaging(staged, dest, overwrite = false)) {
+                            return@synchronized PasteResult(
+                                committed = true, dest = dest, sourceRemoved = true
+                            )
+                        }
+                        if (!existsNoFollow(staged)) break
+                    }
+                    // Commit mai riuscito: rimetti la sorgente al suo posto;
+                    // se anche il rollback fallisce, salvala come backup
+                    // ripristinabile dallo sweeper, mai cancellarla.
+                    if (!existsNoFollow(source)) {
+                        try {
+                            Files.move(staged.toPath(), source.toPath())
+                        } catch (_: Exception) {
+                            rescueAsBackup(staged, source)
+                        }
+                    } else {
+                        rescueAsBackup(staged, source)
+                    }
+                    return@synchronized PasteResult(false)
+                }
             }
 
             val staging = stagingFile(destDir, "paste")
@@ -314,14 +488,11 @@ object SafeFileOps {
                 val directDest = File(destDir, preferredName)
                 if (canonical(directDest) == canonical(source)) return@synchronized source
 
-                val staging = stagingFile(destDir, "move")
-                var stagedByRename = false
-                try {
-                    Files.move(source.toPath(), staging.toPath())
-                    stagedByRename = true
-                } catch (_: Exception) {
-                    stagedByRename = false
-                }
+                // Solo rename atomico: un Files.move semplice tra
+                // filesystem diversi copierebbe senza verifica.
+                val renamed = tryAtomicRenameToStaging(source, destDir, "move")
+                val staging = renamed ?: stagingFile(destDir, "move")
+                val stagedByRename = renamed != null
                 if (!stagedByRename) {
                     if (!copyTreeVerified(source, staging)) {
                         deleteTree(staging)
@@ -351,13 +522,15 @@ object SafeFileOps {
                 // Commit mai riuscito: rimetti a posto la sorgente se era
                 // stata rinominata in staging, altrimenti cancella la copia.
                 if (stagedByRename) {
+                    var restored = false
                     if (!existsNoFollow(source)) {
                         try {
                             Files.move(staging.toPath(), source.toPath())
-                        } catch (_: Exception) {
-                            // Lascia lo staging: è l'unica copia, non cancellarla.
-                        }
+                            restored = !existsNoFollow(staging)
+                        } catch (_: Exception) { }
                     }
+                    // Unica copia: se non torna a posto, backup ripristinabile.
+                    if (!restored && existsNoFollow(staging)) rescueAsBackup(staging, source)
                 } else {
                     deleteTree(staging)
                 }
@@ -374,7 +547,31 @@ object SafeFileOps {
             if (!existsNoFollow(source)) return@synchronized false
             if (!dir.exists()) dir.mkdirs()
             if (!dir.isDirectory) return@synchronized false
-            if (canonical(source) == canonical(dest)) return@synchronized true
+            if (source.isDirectory && !isSymlink(source) && isSameOrInside(dest, source)) {
+                return@synchronized false
+            }
+            if (canonical(source) == canonical(dest) &&
+                !isSymlink(source) && !isSymlink(dest)) return@synchronized true
+            // Rename atomico verso staging nella cartella di destinazione
+            // (stesso filesystem, inode preservato), poi commit con
+            // backup/rollback no-replace: niente copia+hash dell'APK e
+            // finestra TOCTOU ridotta ai due rename. Se il rename atomico
+            // non e' possibile, fallback copia verificata sotto.
+            val renamed = tryAtomicRenameToStaging(source, dir, "replace")
+            if (renamed != null) {
+                if (commitStaging(renamed, dest, overwrite = true)) {
+                    return@synchronized !existsNoFollow(source) && existsNoFollow(dest)
+                }
+                var restored = false
+                if (!existsNoFollow(source)) {
+                    try {
+                        Files.move(renamed.toPath(), source.toPath())
+                        restored = !existsNoFollow(renamed)
+                    } catch (_: Exception) { }
+                }
+                if (!restored && existsNoFollow(renamed)) rescueAsBackup(renamed, source)
+                return@synchronized false
+            }
             val staging = stagingFile(dir, "replace")
             if (!copyTreeVerified(source, staging)) {
                 deleteTree(staging)
@@ -456,4 +653,108 @@ object SafeFileOps {
         }
     }
 
+    data class SweepReport(
+        /** Residui .part/.tmp vecchi rimossi. */
+        val removed: List<File> = emptyList(),
+        /** Backup ripristinati: coppia (backup, destinazione ricreata). */
+        val restored: List<Pair<File, File>> = emptyList(),
+        /** Backup NON toccati: destinazione presente, nome ambiguo o piu' backup per la stessa destinazione. */
+        val keptAmbiguous: List<File> = emptyList(),
+        /** Rimozioni/ripristini falliti (residuo ancora presente). */
+        val failed: List<File> = emptyList()
+    )
+
+    const val SWEEP_DEFAULT_MAX_AGE_MS: Long = 24L * 60 * 60 * 1000
+
+    /**
+     * Sweeper dei residui `.krylo-*` in [dir] (chiamare all'avvio, prima
+     * di nuove operazioni, per ogni cartella nota: Download, cache,
+     * cartelle di destinazione/cestino). API pura: nessuna UI, ritorna
+     * cosa ha fatto per messaggi/log.
+     *
+     * Regole:
+     * - `.krylo-*.part/.tmp` (staging paste/zip/extract/update/incoming)
+     *   piu' vecchi di [maxAgeMs]: rimossi (deleteTree, symlink-safe).
+     *   Giovani o con mtime nel futuro: intoccati (operazione in corso).
+     * - Backup `.krylo-backup-*` / `.krylo-root-backup-*`: se il nome di
+     *   destinazione e' noto (codificato o sidecar .meta), la
+     *   destinazione manca ed e' l'unico backup per quel nome, viene
+     *   ripristinato con rename no-replace (mai sovrascrivere), a
+     *   prescindere dall'eta': e' l'originale rimasto solo nel backup
+     *   dopo un crash tra "dest -> backup" e "staging -> dest".
+     * - Backup con destinazione presente, nome ambiguo (legacy/root
+     *   senza meta) o duplicati per la stessa destinazione: MAI
+     *   cancellati, riportati in [SweepReport.keptAmbiguous].
+     * - Sidecar `.meta` orfani vecchi: rimossi.
+     * - [maxDepth] > 0 scende nelle sottocartelle reali (mai symlink).
+     */
+    fun sweepResidues(
+        dir: File,
+        maxAgeMs: Long = SWEEP_DEFAULT_MAX_AGE_MS,
+        nowMs: Long = System.currentTimeMillis(),
+        maxDepth: Int = 0
+    ): SweepReport = synchronized(lock) {
+        val removed = mutableListOf<File>()
+        val restored = mutableListOf<Pair<File, File>>()
+        val kept = mutableListOf<File>()
+        val failed = mutableListOf<File>()
+        fun isOld(f: File): Boolean {
+            val mtime = try { f.lastModified() } catch (_: Exception) { 0L }
+            return mtime > 0 && mtime <= nowMs && nowMs - mtime >= maxAgeMs
+        }
+        fun sweepOne(current: File, depth: Int) {
+            val children = try { current.listFiles() } catch (_: Exception) { null }
+                ?: return
+            if (depth < maxDepth) {
+                for (child in children) {
+                    if (child.isDirectory && !isSymlink(child) &&
+                        !child.name.startsWith(".krylo-")) {
+                        sweepOne(child, depth + 1)
+                    }
+                }
+            }
+            val backups = children.filter {
+                isBackupName(it.name) && it.name.endsWith(".tmp") && existsNoFollow(it)
+            }
+            val byDest = backups.groupBy { backupDestName(it) }
+            for (backup in backups) {
+                val destName = backupDestName(backup)
+                val dest = destName?.let { File(current, it) }
+                val unambiguous = destName != null && dest != null &&
+                    byDest[destName]?.size == 1 && !existsNoFollow(dest) &&
+                    canonical(dest) != canonical(backup)
+                if (!unambiguous) {
+                    kept.add(backup)
+                    continue
+                }
+                try {
+                    Files.move(backup.toPath(), dest!!.toPath())
+                    if (existsNoFollow(dest) && !existsNoFollow(backup)) {
+                        restored.add(backup to dest)
+                        deleteTree(File(current, backup.name + ".meta"))
+                    } else {
+                        failed.add(backup)
+                    }
+                } catch (_: Exception) {
+                    // Destinazione comparsa nel frattempo: ambiguo, non toccare.
+                    if (existsNoFollow(dest!!)) kept.add(backup) else failed.add(backup)
+                }
+            }
+            for (child in children) {
+                val name = child.name
+                if (!name.startsWith(".krylo-") || !existsNoFollow(child)) continue
+                if (isBackupName(name) && name.endsWith(".tmp")) continue
+                val isResidue = name.endsWith(".part") || name.endsWith(".tmp")
+                val isOrphanMeta = name.endsWith(".meta") &&
+                    !existsNoFollow(File(current, name.removeSuffix(".meta")))
+                if ((isResidue || isOrphanMeta) && isOld(child)) {
+                    if (deleteTree(child)) removed.add(child) else failed.add(child)
+                }
+            }
+        }
+        try {
+            if (dir.isDirectory && !isSymlink(dir)) sweepOne(dir, 0)
+        } catch (_: Exception) { }
+        SweepReport(removed, restored, kept, failed)
+    }
 }

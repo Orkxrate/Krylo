@@ -6,10 +6,15 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
 import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
+import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 import java.util.zip.CRC32
 import java.util.zip.Inflater
 import java.util.zip.InflaterInputStream
+import org.tukaani.xz.MemoryLimitException
 import org.tukaani.xz.XZInputStream
 
 /**
@@ -36,6 +41,18 @@ object ArchiveZip {
     class Unsupported(val method: Int, val encrypted: Boolean = false) :
         IOException("unsupported_zip_method_$method")
 
+    /** Troppe voci: messaggio distinto da "troppo grande" (byte). */
+    class TooManyEntries(val limit: Long) :
+        IOException("extract_too_many_entries:$limit")
+
+    /** Voce/budget byte superato. Messaggio compatibile col vecchio controllo. */
+    class EntryTooBig(val entryName: String) :
+        IOException("zip_entry_too_big:$entryName")
+
+    /** XZ oltre il limite di memoria: errore controllato, mai crash OOM. */
+    class MemoryLimitExceeded(val entryName: String) :
+        IOException("xz_memory_limit:$entryName")
+
     data class Entry(
         val name: String,
         val isDirectory: Boolean,
@@ -52,9 +69,18 @@ object ArchiveZip {
 
     // Tetti anti-crafted. Generosi per un file manager su telefono,
     // ma impediscono allocazioni/conteggi assurdi da header falsi.
-    private const val MAX_ENTRIES = 100_000L
+    /** Tetto voci per listare un archivio. */
+    const val MAX_ENTRIES = 100_000L
+    /**
+     * Tetto voci per ESTRAZIONE (zip e tar, stesso valore): MainActivity
+     * deve usare questa costante invece del 20000 hardcoded e mappare
+     * [TooManyEntries] su un messaggio "troppe voci", non "troppo grande".
+     */
+    const val MAX_EXTRACT_ENTRIES = 20_000
+    /** Limite memoria XZ: 32 MiB, in KiB come vuole XZInputStream. */
+    const val XZ_MEMORY_LIMIT_KIB = 32 * 1024
+    const val MAX_NAME_BYTES = 8192
     private const val MAX_CD_SIZE = 64L * 1024 * 1024
-    private const val MAX_NAME_BYTES = 8192
     private const val MAX_ENTRY_SIZE = 64L * 1024 * 1024 * 1024
     private const val MAX_TOTAL_SIZE = 256L * 1024 * 1024 * 1024
 
@@ -68,7 +94,12 @@ object ArchiveZip {
 
     private fun invalid(reason: String): IOException = IOException("not_a_zip:$reason")
 
-    fun list(file: File, charset: Charset): List<Entry> {
+    fun list(
+        file: File,
+        charset: Charset,
+        maxEntries: Long = MAX_ENTRIES
+    ): List<Entry> {
+        if (maxEntries < 0) throw IOException("zip_budget_invalid")
         RandomAccessFile(file, "r").use { raf ->
             val len = raf.length()
             if (len < 22) throw invalid("too_small")
@@ -112,7 +143,7 @@ object ArchiveZip {
                 if (diskThis != 0 || diskCd != 0 || countThis != count) throw invalid("multi_disk")
             }
             // Tetti e coerenza CD prima di qualsiasi allocazione proporzionale.
-            if (count < 0 || count > MAX_ENTRIES) throw invalid("too_many_entries")
+            if (count < 0 || count > maxEntries) throw TooManyEntries(maxEntries)
             if (cdSize < 0 || cdSize > MAX_CD_SIZE || cdSize > len) throw invalid("cd_size")
             if (cdOffset < 0 || cdOffset > len - cdSize) throw invalid("cd_offset")
             if (count == 0L && cdSize != 0L) throw invalid("cd_size")
@@ -194,7 +225,7 @@ object ArchiveZip {
     fun open(file: File, entry: Entry, maxBytes: Long = Long.MAX_VALUE): InputStream {
         if (maxBytes < 0) throw IOException("zip_budget_invalid")
         if (entry.size < 0 || entry.size > MAX_ENTRY_SIZE) throw invalid("entry_size")
-        if (entry.size > maxBytes) throw IOException("zip_entry_too_big:${entry.name}")
+        if (entry.size > maxBytes) throw EntryTooBig(entry.name)
         if (entry.compressedSize < 0 || entry.localOffset < 0) throw invalid("entry_offset")
         // bit 0 = criptata, bit 6 = strong encryption, bit 13 = header mascherato
         if (entry.flags and 0x2041 != 0) throw Unsupported(entry.method, encrypted = true)
@@ -265,9 +296,18 @@ object ArchiveZip {
                 val decoded: InputStream = when (entry.method) {
                     0 -> raw
                     8 -> InflaterInputStream(raw, Inflater(true))
-                    else -> XZInputStream(raw) // 95 = XZ
+                    // 95 = XZ con tetto 32 MiB: un dizionario crafted da
+                    // 128 MiB deve dare MemoryLimitException, non OOM.
+                    else -> XZInputStream(raw, XZ_MEMORY_LIMIT_KIB)
                 }
                 return VerifyingInputStream(decoded, entry)
+            } catch (e: MemoryLimitException) {
+                try { raw.close() } catch (_: Exception) { }
+                throw MemoryLimitExceeded(entry.name)
+            } catch (e: OutOfMemoryError) {
+                // Error, non Exception: senza questo catch crasherebbe.
+                try { raw.close() } catch (_: Exception) { }
+                throw MemoryLimitExceeded(entry.name)
             } catch (e: Exception) {
                 try { raw.close() } catch (_: Exception) { }
                 throw e
@@ -297,23 +337,47 @@ object ArchiveZip {
     fun verifyAll(
         file: File,
         charset: Charset,
-        maxTotalBytes: Long = MAX_TOTAL_SIZE
+        maxTotalBytes: Long = MAX_TOTAL_SIZE,
+        maxEntries: Long = MAX_ENTRIES
     ): VerifyResult {
         if (maxTotalBytes < 0) throw IOException("zip_budget_invalid")
         var entries = 0
         var total = 0L
-        for (entry in list(file, charset)) {
+        for (entry in list(file, charset, maxEntries)) {
             if (entry.isDirectory) {
                 if (entry.size != 0L) throw invalid("directory_with_data")
                 continue
             }
             if (entry.size > maxTotalBytes - total) {
-                throw IOException("zip_entry_too_big:${entry.name}")
+                throw EntryTooBig(entry.name)
             }
             total += verify(file, entry, maxTotalBytes - total)
             entries++
         }
         return VerifyResult(entries, total)
+    }
+
+    /**
+     * File di destinazione sicuro per una voce, o null se il nome esce
+     * da [destDir] (assoluto, "..", NUL, symlink nel percorso). Chi
+     * estrae NON deve scartare in silenzio le voci null: deve fallire
+     * con errore (es. IOException("archive_unsafe_path:" + name)).
+     */
+    fun safeEntryFile(destDir: File, entryName: String): File? {
+        if (entryName.isBlank() || entryName.contains('\u0000')) return null
+        if (entryName.startsWith("/") || entryName.startsWith("\\")) return null
+        if (entryName.length >= 2 && entryName[1] == ':' &&
+            entryName[0].isLetter()) return null
+        if (entryName.split('/').any { it == ".." }) return null
+        return try {
+            val destCanon = destDir.canonicalFile
+            val out = File(destDir, entryName)
+            val outCanon = out.canonicalFile
+            if (outCanon.path == destCanon.path ||
+                outCanon.path.startsWith(destCanon.path + File.separator)) out else null
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /**
@@ -350,9 +414,19 @@ object ArchiveZip {
             if (b != null) crc.update(b, off, n) else crc.update(single)
         }
 
+        // La decompressione XZ puo' sforare la memoria anche in lettura:
+        // MemoryLimitException/OOM diventano IOException controllata.
+        private fun <T> guarded(block: () -> T): T = try {
+            block()
+        } catch (e: MemoryLimitException) {
+            throw MemoryLimitExceeded(entry.name)
+        } catch (e: OutOfMemoryError) {
+            throw MemoryLimitExceeded(entry.name)
+        }
+
         override fun read(): Int {
             if (finished) return -1
-            val v = super.read()
+            val v = guarded { super.read() }
             if (v < 0) return onEof()
             account(null, 0, 1, v)
             return v
@@ -361,7 +435,7 @@ object ArchiveZip {
         override fun read(b: ByteArray, off: Int, len: Int): Int {
             if (len == 0) return 0
             if (finished) return -1
-            val n = super.read(b, off, len)
+            val n = guarded { super.read(b, off, len) }
             if (n < 0) return onEof()
             if (n > 0) account(b, off, n)
             return n
@@ -405,5 +479,309 @@ object ArchiveZip {
         }
         override fun available() = minOf(inner.available().toLong(), remaining).toInt()
         override fun markSupported(): Boolean = false
+    }
+}
+
+/**
+ * Lettore TAR puro (streaming), da usare al posto del parser inline in
+ * MainActivity.extractTarGz, che ignorava nomi lunghi e scartava in
+ * silenzio. Supporta:
+ * - ustar con prefix;
+ * - GNU longname 'L' / longlink 'K';
+ * - PAX extended header 'x' (path, linkpath, size) e global 'g'
+ *   (letto e scartato, mai applicato come path);
+ * - campi numerici base-256 (GNU) oltre all'ottale, es. size grandi;
+ * - verifica checksum header.
+ * Errori MAI silenziosi: header/dati troncati, checksum, nomi non
+ * sicuri (assoluti/".."), conflitti, limiti voci/byte lanciano
+ * IOException con codice (tar_*, archive_conflict:*, extract_too_*).
+ * Tipi non supportati (symlink, hardlink, device, sparse...): non
+ * creati, ma riportati in [Result.skipped] per il messaggio utente.
+ * Estrarre in una cartella staging: in caso di errore puo' restare un
+ * file parziale nello staging, da rimuovere dal chiamante.
+ */
+object ArchiveTar {
+    data class Result(
+        val files: Int,
+        val dirs: Int,
+        val bytes: Long,
+        /** Voci non create per tipo non supportato: "nome (tipo X)". */
+        val skipped: List<String>
+    )
+
+    private const val BLOCK = 512
+    private const val MAX_META_BYTES = 1024L * 1024
+    private const val MAX_NAME_CHARS = 8192
+
+    fun extract(
+        input: InputStream,
+        destDir: File,
+        maxEntries: Int = ArchiveZip.MAX_EXTRACT_ENTRIES,
+        maxTotalBytes: Long = Long.MAX_VALUE
+    ): Result {
+        if (maxEntries < 0 || maxTotalBytes < 0) throw IOException("tar_budget_invalid")
+        if (!destDir.exists()) destDir.mkdirs()
+        if (!destDir.isDirectory) throw IOException("tar_dest_not_dir")
+        val destCanon = destDir.canonicalFile
+        var files = 0
+        var dirs = 0
+        var bytes = 0L
+        var entries = 0
+        val skipped = mutableListOf<String>()
+        var pendingLongName: String? = null
+        var pendingPaxPath: String? = null
+        var pendingPaxSize: Long? = null
+        val header = ByteArray(BLOCK)
+        while (true) {
+            val read = readBlock(input, header)
+            if (read == 0) break // EOF pulito senza blocchi zero
+            if (read < BLOCK) throw IOException("tar_truncated_header")
+            if (header.all { it == 0.toByte() }) {
+                // Fine archivio: il resto deve essere solo padding zero.
+                val rest = ByteArray(BLOCK)
+                while (true) {
+                    val n = readBlock(input, rest)
+                    if (n == 0) break
+                    if (rest.copyOf(n).any { it != 0.toByte() }) {
+                        throw IOException("tar_trailing_data")
+                    }
+                    if (n < BLOCK) break
+                }
+                break
+            }
+            verifyChecksum(header)
+            val type = header[156].toInt().toChar()
+            val headerSize = parseNumber(header, 124, 12, "size")
+            if (headerSize < 0) throw IOException("tar_bad_size")
+            when (type) {
+                'L', 'K', 'x', 'g' -> {
+                    val data = readMeta(input, headerSize, type)
+                    when (type) {
+                        'L' -> pendingLongName = decodeName(data, "tar_bad_longname")
+                        'K' -> decodeName(data, "tar_bad_longlink") // validato, non usato
+                        'x' -> {
+                            val pax = parsePax(data)
+                            pendingPaxPath = pax.first ?: pendingPaxPath
+                            pendingPaxSize = pax.second ?: pendingPaxSize
+                        }
+                        else -> parsePax(data) // 'g': validato e scartato
+                    }
+                    continue
+                }
+            }
+            if (++entries > maxEntries) throw ArchiveZip.TooManyEntries(maxEntries.toLong())
+            var name = fieldString(header, 0, 100)
+            val magic = fieldString(header, 257, 6)
+            if (magic.startsWith("ustar")) {
+                val prefix = fieldString(header, 345, 155)
+                if (prefix.isNotEmpty()) name = "$prefix/$name"
+            }
+            name = pendingPaxPath ?: pendingLongName ?: name
+            val size = pendingPaxSize ?: headerSize
+            pendingLongName = null
+            pendingPaxPath = null
+            pendingPaxSize = null
+            if (name.isBlank()) throw IOException("tar_empty_name")
+            if (name.length > MAX_NAME_CHARS) throw IOException("tar_name_too_long")
+            val out = ArchiveZip.safeEntryFile(destDir, name)
+                ?: throw IOException("tar_unsafe_path:$name")
+            val isDir = type == '5' || name.endsWith("/")
+            when {
+                isDir -> {
+                    if (SafeFileOps.existsNoFollow(out) && !out.isDirectory) {
+                        throw IOException("archive_conflict:$name")
+                    }
+                    out.mkdirs()
+                    if (!out.isDirectory) throw IOException("tar_mkdir_failed:$name")
+                    dirs++
+                    skipExact(input, size, name)
+                }
+                type == '0' || type == '\u0000' || type == '7' -> {
+                    if (size > maxTotalBytes - bytes) {
+                        throw ArchiveZip.EntryTooBig(name)
+                    }
+                    out.parentFile?.mkdirs()
+                    // Genitore canonicale dentro la destinazione: niente
+                    // fuga tramite symlink creati da voci precedenti.
+                    val parentCanon = (out.parentFile ?: destDir).canonicalFile
+                    if (parentCanon.path != destCanon.path &&
+                        !parentCanon.path.startsWith(destCanon.path + File.separator)) {
+                        throw IOException("tar_unsafe_path:$name")
+                    }
+                    if (SafeFileOps.existsNoFollow(out)) {
+                        throw IOException("archive_conflict:$name")
+                    }
+                    val channel = java.nio.channels.FileChannel.open(
+                        out.toPath(),
+                        StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE
+                    )
+                    java.nio.channels.Channels.newOutputStream(channel).use { output ->
+                        var remaining = size
+                        val buf = ByteArray(64 * 1024)
+                        while (remaining > 0) {
+                            val n = input.read(
+                                buf, 0, minOf(buf.size.toLong(), remaining).toInt()
+                            )
+                            if (n <= 0) throw IOException("tar_truncated_data:$name")
+                            output.write(buf, 0, n)
+                            remaining -= n
+                        }
+                        output.flush()
+                        try { channel.force(true) } catch (_: Exception) { }
+                    }
+                    val mtime = try {
+                        parseNumber(header, 136, 12, "mtime")
+                    } catch (_: Exception) { 0L }
+                    if (mtime > 0) out.setLastModified(mtime * 1000)
+                    bytes += size
+                    files++
+                }
+                else -> {
+                    skipped.add("$name (tipo $type)")
+                    skipExact(input, size, name)
+                }
+            }
+            val pad = (BLOCK - (size % BLOCK)) % BLOCK
+            if (pad > 0) skipExact(input, pad, name)
+        }
+        if (pendingLongName != null || pendingPaxPath != null || pendingPaxSize != null) {
+            throw IOException("tar_dangling_meta")
+        }
+        return Result(files, dirs, bytes, skipped)
+    }
+
+    /** Legge fino a un blocco; ritorna byte letti (0 = EOF pulito). */
+    private fun readBlock(input: InputStream, buf: ByteArray): Int {
+        var read = 0
+        while (read < buf.size) {
+            val n = input.read(buf, read, buf.size - read)
+            if (n < 0) break
+            if (n == 0) continue
+            read += n
+        }
+        return read
+    }
+
+    private fun skipExact(input: InputStream, bytes: Long, name: String) {
+        var remaining = bytes
+        val buf = ByteArray(64 * 1024)
+        while (remaining > 0) {
+            val n = input.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
+            if (n <= 0) throw IOException("tar_truncated_data:$name")
+            remaining -= n
+        }
+    }
+
+    private fun readMeta(input: InputStream, size: Long, type: Char): ByteArray {
+        if (size < 0 || size > MAX_META_BYTES) throw IOException("tar_meta_too_big:$type")
+        val data = ByteArray(size.toInt())
+        var read = 0
+        while (read < data.size) {
+            val n = input.read(data, read, data.size - read)
+            if (n <= 0) throw IOException("tar_truncated_meta:$type")
+            read += n
+        }
+        val pad = (BLOCK - (size % BLOCK)) % BLOCK
+        if (pad > 0) skipExact(input, pad, "meta:$type")
+        return data
+    }
+
+    private fun decodeUtf8Strict(bytes: ByteArray, error: String): String = try {
+        Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes)).toString()
+    } catch (_: Exception) {
+        throw IOException(error)
+    }
+
+    private fun decodeName(data: ByteArray, error: String): String {
+        val end = data.indexOf(0).let { if (it < 0) data.size else it }
+        val name = decodeUtf8Strict(data.copyOf(end), error)
+        if (name.isBlank()) throw IOException(error)
+        return name
+    }
+
+    /** Record PAX "len chiave=valore\n": ritorna (path, size) se presenti. */
+    private fun parsePax(data: ByteArray): Pair<String?, Long?> {
+        var path: String? = null
+        var size: Long? = null
+        var pos = 0
+        while (pos < data.size) {
+            var space = -1
+            for (i in pos until minOf(data.size, pos + 32)) {
+                if (data[i] == ' '.code.toByte()) { space = i; break }
+            }
+            if (space < 0) throw IOException("tar_bad_pax")
+            val lenText = String(data, pos, space - pos, Charsets.US_ASCII)
+            val len = lenText.toIntOrNull() ?: throw IOException("tar_bad_pax")
+            if (len < (space - pos) + 2 || pos + len > data.size) {
+                throw IOException("tar_bad_pax")
+            }
+            val record = decodeUtf8Strict(
+                data.copyOfRange(space + 1, pos + len), "tar_bad_pax"
+            ).removeSuffix("\n")
+            val eq = record.indexOf('=')
+            if (eq <= 0) throw IOException("tar_bad_pax")
+            val key = record.substring(0, eq)
+            val value = record.substring(eq + 1)
+            when (key) {
+                "path" -> path = value
+                "size" -> {
+                    size = value.toLongOrNull()?.takeIf { it >= 0 }
+                        ?: throw IOException("tar_bad_pax_size")
+                }
+                // linkpath e altre chiavi: accettate, non applicate.
+            }
+            pos += len
+        }
+        return path to size
+    }
+
+    private fun fieldString(header: ByteArray, off: Int, len: Int): String {
+        var end = off
+        while (end < off + len && header[end] != 0.toByte()) end++
+        return decodeUtf8Strict(header.copyOfRange(off, end), "tar_bad_name_encoding")
+    }
+
+    /**
+     * Numero ottale classico oppure base-256 GNU (primo bit a 1):
+     * big-endian in complemento a due, negativi e overflow rifiutati.
+     */
+    private fun parseNumber(header: ByteArray, off: Int, len: Int, what: String): Long {
+        val first = header[off].toInt() and 0xFF
+        if (first and 0x80 != 0) {
+            if (first and 0x40 != 0) throw IOException("tar_negative_number:$what")
+            var value = (first and 0x7F).toLong()
+            for (i in off + 1 until off + len) {
+                if (value > (Long.MAX_VALUE - 255) / 256) {
+                    throw IOException("tar_number_overflow:$what")
+                }
+                value = value * 256 + (header[i].toInt() and 0xFF)
+            }
+            return value
+        }
+        val text = String(header, off, len, Charsets.US_ASCII)
+            .trim('\u0000', ' ')
+        if (text.isEmpty()) return 0L
+        if (text.any { it !in '0'..'7' }) throw IOException("tar_bad_number:$what")
+        return text.toLongOrNull(8) ?: throw IOException("tar_number_overflow:$what")
+    }
+
+    private fun verifyChecksum(header: ByteArray) {
+        val storedText = String(header, 148, 8, Charsets.US_ASCII)
+            .trim('\u0000', ' ')
+        val stored = storedText.toLongOrNull(8)
+            ?: throw IOException("tar_bad_checksum_field")
+        var unsigned = 0L
+        var signed = 0L
+        for (i in header.indices) {
+            val b = if (i in 148 until 156) ' '.code else header[i].toInt()
+            unsigned += b and 0xFF
+            signed += b.toByte().toInt()
+        }
+        if (stored != unsigned && stored != signed) {
+            throw IOException("tar_checksum")
+        }
     }
 }

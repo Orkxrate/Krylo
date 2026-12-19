@@ -24,7 +24,13 @@ import java.security.MessageDigest
  *   inoltre il certificato di firma dell'APK scaricato prima di proporlo;
  * - prima dell'installazione MainActivity riverifica comunque
  *   package, versionCode reale dell'APK scaricato, dimensione e
- *   SHA-256 se dichiarato nelle note o nel digest dell'asset.
+ *   SHA-256 se dichiarato nelle note o nel digest dell'asset;
+ * - SHA-256/versionCode nelle note sono ASSET-SPECIFICI: un valore
+ *   associato a un altro asset non viene mai attribuito all'asset
+ *   scelto e, se restano più valori globali distinti senza
+ *   associazione, il risultato è null (ambiguo), mai "il primo";
+ * - firma: vedi [signatureCompatible] (rotazione chiave valida
+ *   accettata, canale diverso con chiave diversa rifiutato).
  */
 object UpdateLogic {
 
@@ -68,9 +74,30 @@ object UpdateLogic {
     }
 
     // ---------- Versioni ----------
-    private val codeRegex = Regex("(?i)versionCode\\s*[:=]?\\s*(\\d{1,9})\\b")
-    fun extractVersionCode(body: String): Int? =
-        codeRegex.find(body)?.groupValues?.get(1)?.toIntOrNull()
+    // "versionCode: NNN", "versionCode NNN", "versionCode=NNN",
+    // "versionCode (Krylo-beta.apk): NNN". La prosa senza numero
+    // subito dopo l'etichetta ("versionCode almeno 126") non matcha.
+    private val codeRegex =
+        Regex("(?i)versionCode\\s*(?:\\([^)]*\\))?\\s*[:=]?\\s*(\\d{1,9})\\b")
+
+    /**
+     * versionCode dichiarato nelle note SENZA riferimento a un asset:
+     * ritorna il valore solo se è univoco. Più valori distinti (tipico
+     * con più asset) = ambiguo -> null, mai il primo trovato.
+     * Per l'asset scelto usare [extractVersionCode] con asset.
+     */
+    fun extractVersionCode(body: String): Int? {
+        val values = codeRegex.findAll(body)
+            .mapNotNull { it.groupValues[1].toIntOrNull() }.toSet()
+        return values.singleOrNull()
+    }
+
+    /** versionCode associato a [asset] nelle note (vedi associazione). */
+    fun extractVersionCode(body: String, asset: Asset,
+                           allAssets: List<Asset> = emptyList()): Int? =
+        assetSpecificValue(body, asset, allAssets, codeRegex) {
+            it.groupValues[1].toIntOrNull()
+        }
 
     private val verRegex = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)")
     fun parseVersion(text: String): List<Int>? =
@@ -116,25 +143,189 @@ object UpdateLogic {
     }
 
     // ---------- SHA-256 atteso ----------
-    private val shaRegex = Regex("(?i)sha-?256\\s*[:=]?\\s*([0-9a-f]{64})\\b")
+    private val shaRegex =
+        Regex("(?i)sha-?256\\s*(?:\\([^)]*\\))?\\s*[:=]?\\s*`?([0-9a-f]{64})\\b")
     private val hex64 = Regex("(?i)\\b([0-9a-f]{64})\\b")
-    fun extractSha256(body: String, asset: Asset): String? {
-        // 1) digest ufficiale dell'asset GitHub ("sha256:<hex>"), se presente
+
+    /**
+     * SHA-256 atteso per [asset], in ordine di affidabilità:
+     * 1) digest ufficiale dell'asset GitHub ("sha256:<hex>");
+     * 2) valore nelle note associato proprio a questo asset
+     *    (stessa riga o sua sezione "NomeAsset.apk" seguita dai dati);
+     * 3) unico valore globale esplicito "SHA-256: <hex>" non associato
+     *    ad altri asset. Valori di altri asset ignorati; più valori
+     *    globali distinti = ambiguo -> null, mai il primo.
+     * Un hex nudo (senza etichetta) conta solo se associato all'asset:
+     * globalmente potrebbe essere un commit hash.
+     */
+    fun extractSha256(body: String, asset: Asset,
+                      allAssets: List<Asset> = emptyList()): String? {
         asset.digest?.let { d ->
+            val h = d.trim().removePrefix("sha256:").removePrefix("SHA256:")
+                .trim().trim('`').lowercase()
+            if (h.matches(Regex("[0-9a-f]{64}"))) return h
             shaRegex.find(d)?.let { return it.groupValues[1].lowercase() }
-            if (d.startsWith("sha256:", true)) {
-                val h = d.substringAfter(':').trim().lowercase()
-                if (h.matches(Regex("[0-9a-f]{64}"))) return h
+        }
+        // Priorità all'associato all'asset (con o senza etichetta)
+        // sul globale: un "SHA-256:" globale non deve coprire l'hex
+        // dichiarato sulla riga/nella sezione di questo asset.
+        val (chosenExplicit, globalExplicit) =
+            collectValues(body, asset, allAssets, shaRegex) {
+                it.groupValues[1].lowercase()
+            }
+        val (chosenBare, _) =
+            collectValues(body, asset, allAssets, hex64) {
+                it.groupValues[1].lowercase()
+            }
+        val chosen = chosenExplicit + chosenBare
+        if (chosen.isNotEmpty()) return chosen.singleOrNull()
+        return globalExplicit.singleOrNull()
+    }
+
+    // ---------- Associazione valori <-> asset nelle note ----------
+    private data class Mention(val start: Int, val end: Int, val name: String)
+    private enum class Assoc { CHOSEN, OTHER, GLOBAL }
+
+    private val apkNameRegex =
+        Regex("(?i)[A-Za-z0-9][A-Za-z0-9._%+\\-]*\\.(?:apk|apks|xapk|apkm)\\b")
+
+    private fun normalizeAssetName(name: String): String {
+        // I nomi asset GitHub possono comparire URL-encoded nelle note.
+        val sb = StringBuilder()
+        var i = 0
+        while (i < name.length) {
+            if (name[i] == '%' && i + 2 < name.length) {
+                val hex = name.substring(i + 1, i + 3).toIntOrNull(16)
+                if (hex != null) { sb.append(hex.toChar()); i += 3; continue }
+            }
+            sb.append(name[i]); i++
+        }
+        return sb.toString().lowercase()
+    }
+
+    /** Menzioni di file .apk nelle note: nomi noti + pattern generico. */
+    private fun assetMentions(body: String, asset: Asset,
+                              allAssets: List<Asset>): List<Mention> {
+        val found = mutableListOf<Mention>()
+        val known = (listOf(asset) + allAssets).map { it.name }
+            .filter { it.isNotEmpty() }.distinctBy { normalizeAssetName(it) }
+        for (name in known) {
+            var from = 0
+            while (true) {
+                val idx = body.indexOf(name, from, ignoreCase = true)
+                if (idx < 0) break
+                found.add(Mention(idx, idx + name.length, name))
+                from = idx + name.length
             }
         }
-        // 2) riga delle note che cita proprio questo asset con un hash
-        for (line in body.lines()) {
-            if (asset.name.isNotEmpty() && line.contains(asset.name, ignoreCase = true)) {
-                hex64.find(line)?.let { return it.groupValues[1].lowercase() }
+        for (m in apkNameRegex.findAll(body)) {
+            // Salta le menzioni generiche già coperte da un nome noto.
+            if (found.any { m.range.first >= it.start && m.range.last < it.end })
+                continue
+            found.add(Mention(m.range.first, m.range.last + 1, m.value))
+        }
+        return found.sortedBy { it.start }
+    }
+
+    private fun lineBounds(body: String, pos: Int): IntRange {
+        val start = body.lastIndexOf('\n', pos - 1) + 1
+        var end = body.indexOf('\n', pos)
+        if (end < 0) end = body.length
+        return start until end
+    }
+
+    /**
+     * A quale asset appartiene un valore a [matchStart]..[matchEnd]:
+     * - menzione sulla stessa riga (dentro il match, prima o dopo):
+     *   quella più vicina, a parità quella precedente;
+     * - altrimenti sezione: ultima riga-titolo con un solo asset
+     *   ("## Krylo-beta.apk", "- Krylo-beta.apk:") entro 10 righe,
+     *   senza un titolo markdown senza asset in mezzo;
+     * - altrimenti GLOBAL (nessuna associazione dichiarata).
+     */
+    private fun association(body: String, mentions: List<Mention>,
+                            chosen: String, matchStart: Int,
+                            matchEnd: Int): Assoc {
+        fun of(m: Mention) =
+            if (normalizeAssetName(m.name) == chosen) Assoc.CHOSEN
+            else Assoc.OTHER
+        val line = lineBounds(body, matchStart)
+        val sameLine = mentions.filter { it.start >= line.first && it.end <= line.last + 1 }
+        if (sameLine.isNotEmpty()) {
+            val overlapping = sameLine.firstOrNull {
+                it.start < matchEnd && it.end > matchStart
+            }
+            if (overlapping != null) return of(overlapping)
+            val before = sameLine.filter { it.end <= matchStart }
+                .maxByOrNull { it.end }
+            val after = sameLine.filter { it.start >= matchEnd }
+                .minByOrNull { it.start }
+            val nearest = when {
+                before != null && after != null ->
+                    if (matchStart - before.end <= after.start - matchEnd)
+                        before else after
+                else -> before ?: after
+            }
+            if (nearest != null) return of(nearest)
+        }
+        // Sezione: risali le righe precedenti.
+        var pos = line.first
+        var linesBack = 0
+        while (pos > 0 && linesBack < 10) {
+            val prevEnd = pos - 1
+            val prev = lineBounds(body, prevEnd)
+            val text = body.substring(prev.first, prev.last + 1)
+            val inLine = mentions.filter {
+                it.start >= prev.first && it.end <= prev.last + 1
+            }
+            val stripped = text.trim().trim('#', '-', '*', '>', ' ', '`', ':')
+            if (inLine.size == 1 &&
+                normalizeAssetName(stripped) ==
+                    normalizeAssetName(inLine[0].name)) {
+                return of(inLine[0])
+            }
+            if (text.trimStart().startsWith("#")) break // nuovo titolo
+            pos = prev.first
+            linesBack++
+        }
+        return Assoc.GLOBAL
+    }
+
+    /**
+     * Valore unico per [asset] tra i match di [regex] nelle note.
+     * Associati all'asset: devono essere univoci, altrimenti null.
+     * Nessun associato: si usa l'unico valore globale distinto
+     * (valori di altri asset esclusi); più globali distinti = null.
+     */
+    /** (valori associati all'asset, valori globali); altri asset esclusi. */
+    private fun <T> collectValues(
+        body: String, asset: Asset, allAssets: List<Asset>,
+        regex: Regex, value: (MatchResult) -> T?
+    ): Pair<Set<T>, Set<T>> {
+        val mentions = assetMentions(body, asset, allAssets)
+        val chosen = normalizeAssetName(asset.name)
+        val chosenValues = LinkedHashSet<T>()
+        val globalValues = LinkedHashSet<T>()
+        for (m in regex.findAll(body)) {
+            val v = value(m) ?: continue
+            when (association(body, mentions, chosen,
+                m.range.first, m.range.last + 1)) {
+                Assoc.CHOSEN -> chosenValues.add(v)
+                Assoc.GLOBAL -> globalValues.add(v)
+                Assoc.OTHER -> Unit // di un altro asset: mai attribuito
             }
         }
-        // 3) pattern esplicito "SHA-256: <hex>" nelle note
-        return shaRegex.find(body)?.groupValues?.get(1)?.lowercase()
+        return chosenValues to globalValues
+    }
+
+    private fun <T> assetSpecificValue(
+        body: String, asset: Asset, allAssets: List<Asset>,
+        regex: Regex, value: (MatchResult) -> T?
+    ): T? {
+        val (chosenValues, globalValues) =
+            collectValues(body, asset, allAssets, regex, value)
+        if (chosenValues.isNotEmpty()) return chosenValues.singleOrNull()
+        return globalValues.singleOrNull()
     }
 
     fun sha256Hex(input: InputStream): String {
@@ -170,7 +361,7 @@ object UpdateLogic {
             // P0: solo release del canale installato.
             if (releaseChannel(rel) != channel) continue
             val asset = chooseApkAsset(rel, channel) ?: continue
-            val remoteCode = extractVersionCode(rel.body)
+            val remoteCode = extractVersionCode(rel.body, asset, rel.assets)
             val fallback: Boolean
             if (remoteCode != null) {
                 if (remoteCode.toLong() <= installedCode) continue // mai downgrade / stessa build
@@ -183,7 +374,8 @@ object UpdateLogic {
                 if (compareVersion(tagVer, installedVer) <= 0) continue
                 fallback = true
             }
-            candidates.add(Candidate(rel, asset, remoteCode, extractSha256(rel.body, asset), fallback))
+            candidates.add(Candidate(rel, asset, remoteCode,
+                extractSha256(rel.body, asset, rel.assets), fallback))
         }
         return candidates.sortedWith(
             compareByDescending<Candidate> { if (it.remoteCode != null) 1 else 0 }
@@ -193,6 +385,82 @@ object UpdateLogic {
         ).firstOrNull()
     }
 
+
+    // ---------- Firma / rotazione chiave (logica pura) ----------
+    /**
+     * Firmatari di un APK, digest SHA-256 dei certificati.
+     * [current]: certificati correnti (apkContentsSigners se
+     * hasMultipleSigners, altrimenti ULTIMO elemento di
+     * signingCertificateHistory: l'ordine Android è originale ->
+     * corrente). [history]: signingCertificateHistory completa in
+     * ordine di rotazione (vuota per multi-firmatario o API < 28,
+     * dove esiste solo il certificato corrente/legacy).
+     * MainActivity deve costruire questo dai SigningInfo: il vecchio
+     * confronto tra SET dell'intera history bloccava una rotazione
+     * valida (history installata {A} != history update {A,B}).
+     */
+    data class SignerInfo(
+        val current: Set<String>,
+        val history: List<String> = emptyList(),
+        val multipleSigners: Boolean = false
+    )
+
+    private fun normDigests(digests: Collection<String>): List<String> =
+        digests.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+
+    /**
+     * true se [candidate] può aggiornare un'app firmata [installed]
+     * secondo le regole Android, senza bloccare la rotazione valida:
+     * - stessa chiave corrente: ok;
+     * - rotazione: la history VERIFICATA del candidato contiene il
+     *   certificato corrente installato prima del suo corrente
+     *   (proof-of-rotation v3: A -> B aggiorna chi è firmato A,
+     *   anche se l'installata era già ruotata A -> B e il candidato
+     *   è A -> B -> C);
+     * - multi-firmatario: solo set correnti identici (niente rotazione);
+     * - chiave diversa senza lineage che includa l'installata: no.
+     *   È questo che mantiene separati i canali beta (debug) e
+     *   stable (release) anche dopo il download; la separazione
+     *   canale in [findUpdate] resta comunque attiva prima.
+     * - downgrade di rotazione (installata C, candidato B con
+     *   history A -> B): no, C non è nella history del candidato.
+     * Dati assenti/vuoti: false (mai proporre alla cieca).
+     * Nota: è un pre-controllo; l'installer Android riverifica
+     * comunque firma e lineage all'installazione.
+     */
+    fun signatureCompatible(installed: SignerInfo?,
+                            candidate: SignerInfo?): Boolean {
+        if (installed == null || candidate == null) return false
+        val instCurrent = normDigests(installed.current).toSet()
+        val candCurrent = normDigests(candidate.current).toSet()
+        if (instCurrent.isEmpty() || candCurrent.isEmpty()) return false
+        if (installed.multipleSigners || candidate.multipleSigners ||
+            instCurrent.size > 1 || candCurrent.size > 1) {
+            return instCurrent == candCurrent
+        }
+        val inst = instCurrent.single()
+        val cand = candCurrent.single()
+        if (inst == cand) return true
+        val history = normDigests(candidate.history)
+        val instIdx = history.indexOf(inst)
+        val candIdx = history.lastIndexOf(cand)
+        return instIdx >= 0 && candIdx > instIdx
+    }
+
+    /**
+     * true se [candidate] è firmato dalla chiave attesa [expected]
+     * o da una sua rotazione valida (expected nella history prima
+     * del corrente). Per i certificati pinnati (plugin ufficiali):
+     * sostituisce il confronto set == setOf(pinnato), che una
+     * rotazione della chiave plugin bloccherebbe.
+     */
+    fun signerMatchesExpected(expectedDigest: String,
+                              candidate: SignerInfo?): Boolean {
+        val expected = expectedDigest.trim().lowercase()
+        if (expected.isEmpty() || candidate == null) return false
+        return signatureCompatible(
+            SignerInfo(current = setOf(expected)), candidate)
+    }
 
     // ---------- Fallback senza api.github.com (DNS POCO) ----------
     // github.com/releases.atom: stesse release pubbliche (beta incluse,
@@ -234,12 +502,19 @@ object UpdateLogic {
     fun parseExpandedAssets(html: String): List<Asset> {
         val out = mutableListOf<Asset>()
         val hrefRe = Regex("href=\"(/[^\"]+/releases/download/[^\"]+\\.apk)\"")
-        for (m in hrefRe.findAll(html)) {
+        val matches = hrefRe.findAll(html).toList()
+        for ((idx, m) in matches.withIndex()) {
             val path = m.groupValues[1]
             val name = path.substringAfterLast('/')
             // Digest sha256 dichiarato accanto all'asset, se presente.
-            val window = html.substring(m.range.first,
-                minOf(html.length, m.range.first + 4000))
+            // Finestra chiusa al prossimo asset DIVERSO: senza, un
+            // asset senza digest ereditava quello del successivo;
+            // link duplicati dello stesso asset non la chiudono.
+            val nextDifferent = matches.drop(idx + 1)
+                .firstOrNull { it.groupValues[1] != path }
+            val windowEnd = minOf(html.length, m.range.first + 4000,
+                nextDifferent?.range?.first ?: html.length)
+            val window = html.substring(m.range.first, windowEnd)
             val digest = Regex("sha256:([0-9a-f]{64})").find(window)
                 ?.groupValues?.get(1)?.let { "sha256:$it" }
             // Dimensione in pagina e' approssimata (MB): size=0, la
@@ -247,7 +522,9 @@ object UpdateLogic {
             out.add(Asset(name = name, url = "https://github.com$path",
                 size = 0L, digest = digest))
         }
-        return out.distinctBy { it.url }
+        // Duplicati stesso URL: tieni quello col digest, se c'è.
+        return out.groupBy { it.url }.values
+            .map { group -> group.firstOrNull { it.digest != null } ?: group.first() }
     }
 
     // ---------- Mini parser JSON (niente dipendenze, JVM-testabile) ----------

@@ -36,17 +36,30 @@ class PluginSettingsProvider : ContentProvider() {
             android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
         else @Suppress("DEPRECATION") android.content.pm.PackageManager.GET_SIGNATURES
         val info = ctx.packageManager.getPackageInfo(pkg, flags)
-        val certs: List<ByteArray> = if (android.os.Build.VERSION.SDK_INT >= 28) {
+        fun digest(bytes: ByteArray): String =
+            MessageDigest.getInstance("SHA-256").digest(bytes)
+                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val signer = if (android.os.Build.VERSION.SDK_INT >= 28) {
             val signing = info.signingInfo ?: return false
-            val signers = if (signing.hasMultipleSigners())
-                signing.apkContentsSigners else signing.signingCertificateHistory
-            signers?.map { it.toByteArray() } ?: return false
+            if (signing.hasMultipleSigners()) {
+                val current = signing.apkContentsSigners
+                    ?.map { digest(it.toByteArray()) }?.toSet().orEmpty()
+                if (current.isEmpty()) return false
+                UpdateLogic.SignerInfo(current, multipleSigners = true)
+            } else {
+                val history = signing.signingCertificateHistory
+                    ?.map { digest(it.toByteArray()) }.orEmpty()
+                if (history.isEmpty()) return false
+                UpdateLogic.SignerInfo(setOf(history.last()), history)
+            }
         } else {
             @Suppress("DEPRECATION")
-            info.signatures?.map { it.toByteArray() } ?: return false
+            val current = info.signatures
+                ?.map { digest(it.toByteArray()) }?.toSet().orEmpty()
+            if (current.isEmpty()) return false
+            UpdateLogic.SignerInfo(current, multipleSigners = current.size > 1)
         }
-        certs.size == 1 && MessageDigest.getInstance("SHA-256").digest(certs[0])
-            .joinToString("") { "%02x".format(it.toInt() and 0xff) } == OFFICIAL_CERT_SHA256
+        UpdateLogic.signerMatchesExpected(OFFICIAL_CERT_SHA256, signer)
     } catch (e: Exception) { false }
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?,

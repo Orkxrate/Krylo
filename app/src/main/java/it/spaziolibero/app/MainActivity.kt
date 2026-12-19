@@ -240,7 +240,10 @@ class MainActivity : Activity() {
     // In background, una volta sola; le nuove operazioni restano pulite
     // grazie a notifyMediaRemoved/Added.
     private fun cleanupStaleMediaStoreOnce() {
-        if (prefs.getBoolean("mediastore_cleanup_162", false)) return
+        // v2: la v1 poteva rimuovere righe valide sotto Android/data e
+        // Android/obb di altre app (File.exists() false da API 30 anche
+        // se il file c'e'). Chi ha gia' eseguito la v1 riesegue questa.
+        if (prefs.getBoolean("mediastore_cleanup_v2", false)) return
         thread {
             try {
                 if (!hasAccess() || Environment.getExternalStorageState() != Environment.MEDIA_MOUNTED) return@thread
@@ -259,14 +262,31 @@ class MainActivity : Activity() {
                         val inTrash = path.contains("/.KryloManagerTrash/") ||
                             path.contains("/.KryloTrash/") ||
                             path.contains("/.SpazioLiberoTrash/")
-                        if (inTrash || !File(path).exists()) stale.add(path)
+                        if (inTrash) { stale.add(path); continue }
+                        // Android/data e Android/obb di ALTRE app: da API 30
+                        // exists() e' false anche per file presenti (accesso
+                        // negato), quindi non sono prova di riga fantasma.
+                        // Le cartelle proprie di Krylo restano controllabili.
+                        val ownData = "/Android/data/$packageName/"
+                        val ownObb = "/Android/obb/$packageName/"
+                        if ((path.contains("/Android/data/") && !path.contains(ownData)) ||
+                            (path.contains("/Android/obb/") && !path.contains(ownObb)))
+                            continue
+                        val file = File(path)
+                        if (file.exists()) continue
+                        // Solo se la cartella madre e' leggibile: se non
+                        // possiamo guardare dentro, "non esiste" non e'
+                        // verificato e la riga resta.
+                        val parent = file.parentFile
+                        if (parent != null && parent.isDirectory && parent.canRead())
+                            stale.add(path)
                     }
                 }
                 // Se quasi tutto sembra sparito, volume/accesso non sono
                 // pronti: non svuotare l'indice e riprova in futuro.
                 if (totalRows > 20 && stale.size > totalRows / 2) return@thread
                 if (stale.isNotEmpty()) notifyMediaRemoved(stale)
-                prefs.edit().putBoolean("mediastore_cleanup_162", true).apply()
+                prefs.edit().putBoolean("mediastore_cleanup_v2", true).apply()
             } catch (e: Exception) {
                 android.util.Log.e("Krylo Manager", "cleanup MediaStore", e)
             }
@@ -285,14 +305,19 @@ class MainActivity : Activity() {
         prefBool("root_ops", false) &&
             (!isProtectedPrivilegedPath(path) || prefBool("root_data", false))
     private fun deleteForeverReal(f: File): Boolean {
+        val canon = try { f.canonicalPath } catch (e: Exception) { f.absolutePath }
+        if (canon in setOf("/", "/storage", "/storage/emulated/0", "/data",
+                "/system", "/vendor", "/product", "/sys", "/proc", "/dev"))
+            return false
         val paths = collectPaths(f)
-        var gone = try {
-            if (f.isDirectory) f.deleteRecursively() else f.delete()
-            !f.exists()
-        } catch (e: Exception) { !f.exists() }
+        // P1: deleteRecursively() segue i symlink e cancellava il target
+        // fuori dall'albero scelto. SafeFileOps.deleteTree scollega il
+        // symlink senza toccare cio' a cui punta.
+        var gone = SafeFileOps.deleteTree(f)
         if (!gone && privilegedAllowedFor(f.absolutePath) &&
             f.absolutePath !in setOf("/", "/storage", "/storage/emulated/0", "/data", "/system")) {
-            gone = execPrivileged("rm -rf " + shellQuote(f.absolutePath), timeoutMs = 120_000)?.first == 0 && !f.exists()
+            gone = execPrivileged("rm -rf " + shellQuote(f.absolutePath), timeoutMs = 120_000)?.first == 0 &&
+                !SafeFileOps.existsNoFollow(f)
         }
         if (gone) notifyMediaRemoved(paths)
         return gone
@@ -450,6 +475,7 @@ class MainActivity : Activity() {
     private fun appLocale(): Locale = Locale(langCode())
     private fun t(key: String): String {
         val lang = langCode()
+        (STRINGS41[lang]?.get(key) ?: STRINGS41["en"]?.get(key))?.let { return it }
         STRINGS40[lang]?.get(key)?.let { return it }
         (STRINGS39[lang]?.get(key) ?: STRINGS39["en"]?.get(key))?.let { return it }
         if (STABLE_CHANNEL) (STRINGS38[lang]?.get(key) ?: STRINGS38["en"]?.get(key))?.let { return it }
@@ -523,13 +549,23 @@ class MainActivity : Activity() {
         // I plugin installati si aprono da Krylo (bottom bar Plug-in).
         // P0 audit 2026-12-19: seleziona segnalati Pulizia, avvisi
         // keeper/stale, firma aggiornamento. 6 lingue.
+        // 1.6.30 canary interna: Apri con non copia piu' in Download;
+        // Condividi chiede Salva oppure Apri anteprima. 6 lingue.
+        private val STRINGS41: Map<String, Map<String, String>> = mapOf(
+            "it" to mapOf("share_choice_title" to "File condiviso con Krylo", "share_save_download" to "Salva in Download", "share_open_preview" to "Apri anteprima", "share_save_all_download" to "Salva tutti in Download", "share_preview_first" to "Apri anteprima del primo (gli altri non vengono salvati)", "share_text_title" to "Testo condiviso con Krylo"),
+            "en" to mapOf("share_choice_title" to "File shared with Krylo", "share_save_download" to "Save to Download", "share_open_preview" to "Open preview", "share_save_all_download" to "Save all to Download", "share_preview_first" to "Preview the first file (the others will not be saved)", "share_text_title" to "Text shared with Krylo"),
+            "es" to mapOf("share_choice_title" to "Archivo compartido con Krylo", "share_save_download" to "Guardar en Descargas", "share_open_preview" to "Abrir vista previa", "share_save_all_download" to "Guardar todo en Descargas", "share_preview_first" to "Vista previa del primero (los demás no se guardarán)", "share_text_title" to "Texto compartido con Krylo"),
+            "fr" to mapOf("share_choice_title" to "Fichier partagé avec Krylo", "share_save_download" to "Enregistrer dans Téléchargements", "share_open_preview" to "Ouvrir l'aperçu", "share_save_all_download" to "Tout enregistrer dans Téléchargements", "share_preview_first" to "Aperçu du premier (les autres ne seront pas enregistrés)", "share_text_title" to "Texte partagé avec Krylo"),
+            "de" to mapOf("share_choice_title" to "Datei mit Krylo geteilt", "share_save_download" to "In Download speichern", "share_open_preview" to "Vorschau öffnen", "share_save_all_download" to "Alle in Download speichern", "share_preview_first" to "Vorschau der ersten Datei (die anderen werden nicht gespeichert)", "share_text_title" to "Text mit Krylo geteilt"),
+            "pt" to mapOf("share_choice_title" to "Ficheiro partilhado com o Krylo", "share_save_download" to "Guardar em Downloads", "share_open_preview" to "Abrir pré-visualização", "share_save_all_download" to "Guardar tudo em Downloads", "share_preview_first" to "Pré-visualizar o primeiro (os outros não serão guardados)", "share_text_title" to "Texto partilhado com o Krylo")
+        )
         private val STRINGS40: Map<String, Map<String, String>> = mapOf(
-            "it" to mapOf("incoming_too_big" to "File troppo grande o spazio insufficiente: non salvato", "archive_conflicts" to "Conflitti nell'estrazione", "archive_conflict_msg" to "Questi file esistono già e non saranno sovrascritti:", "plugin_unverified" to "Plugin non ufficiale", "plugin_unverified_msg" to "Questo plugin non è firmato con la chiave ufficiale Krylo. Aprirlo e passargli il file/cartella selezionati?", "root_sui_not_running" to "Sui non è attivo: verifica il modulo Magisk Sui e riavvia, poi riprova.", "root_timeout" to "Backend privilegiato non risponde: operazione interrotta", "clone_shared_key_warn" to "Tutti i cloni Krylo condividono la stessa chiave di firma locale: se la perdi disinstallando Krylo, i cloni non potranno essere aggiornati con la stessa firma."),
-            "en" to mapOf("incoming_too_big" to "File too large or not enough space: not saved", "archive_conflicts" to "Extraction conflicts", "archive_conflict_msg" to "These files already exist and will not be overwritten:", "plugin_unverified" to "Unofficial plugin", "plugin_unverified_msg" to "This plugin is not signed with the official Krylo key. Open it and pass the selected file/folder?", "root_sui_not_running" to "Sui is not active: check the Sui Magisk module and reboot, then try again.", "root_timeout" to "Privileged backend is not responding: operation stopped", "clone_shared_key_warn" to "All Krylo clones share the same local signing key: if you lose it by uninstalling Krylo, clones cannot be updated with the same signature."),
-            "es" to mapOf("incoming_too_big" to "Archivo demasiado grande o espacio insuficiente: no guardado", "archive_conflicts" to "Conflictos de extracción", "archive_conflict_msg" to "Estos archivos ya existen y no se sobrescribirán:", "plugin_unverified" to "Plugin no oficial", "plugin_unverified_msg" to "Este plugin no está firmado con la clave oficial de Krylo. ¿Abrirlo y pasarle el archivo/carpeta seleccionado?", "root_sui_not_running" to "Sui no está activo: comprueba el módulo Magisk Sui y reinicia, luego inténtalo de nuevo.", "root_timeout" to "El backend privilegiado no responde: operación detenida", "clone_shared_key_warn" to "Todos los clones Krylo comparten la misma clave local de firma: si la pierdes al desinstalar Krylo, los clones no podrán actualizarse con la misma firma."),
-            "fr" to mapOf("incoming_too_big" to "Fichier trop grand ou espace insuffisant : non enregistré", "archive_conflicts" to "Conflits d'extraction", "archive_conflict_msg" to "Ces fichiers existent déjà et ne seront pas écrasés :", "plugin_unverified" to "Plugin non officiel", "plugin_unverified_msg" to "Ce plugin n'est pas signé avec la clé officielle Krylo. L'ouvrir et lui transmettre le fichier/dossier sélectionné ?", "root_sui_not_running" to "Sui n'est pas actif : vérifiez le module Magisk Sui et redémarrez, puis réessayez.", "root_timeout" to "Le backend privilégié ne répond pas : opération arrêtée", "clone_shared_key_warn" to "Tous les clones Krylo partagent la même clé locale de signature : si vous la perdez en désinstallant Krylo, les clones ne pourront pas être mis à jour avec la même signature."),
-            "de" to mapOf("incoming_too_big" to "Datei zu groß oder nicht genug Speicher: nicht gespeichert", "archive_conflicts" to "Konflikte beim Entpacken", "archive_conflict_msg" to "Diese Dateien existieren bereits und werden nicht überschrieben:", "plugin_unverified" to "Inoffizielles Plugin", "plugin_unverified_msg" to "Dieses Plugin ist nicht mit dem offiziellen Krylo-Schlüssel signiert. Öffnen und ausgewählte Datei/Ordner übergeben?", "root_sui_not_running" to "Sui ist nicht aktiv: Sui-Magisk-Modul prüfen und neu starten, dann erneut versuchen.", "root_timeout" to "Privilegiertes Backend antwortet nicht: Vorgang gestoppt", "clone_shared_key_warn" to "Alle Krylo-Klone teilen denselben lokalen Signaturschlüssel: Geht er durch Deinstallation von Krylo verloren, können Klone nicht mit derselben Signatur aktualisiert werden."),
-            "pt" to mapOf("incoming_too_big" to "Ficheiro demasiado grande ou espaço insuficiente: não guardado", "archive_conflicts" to "Conflitos de extração", "archive_conflict_msg" to "Estes ficheiros já existem e não serão substituídos:", "plugin_unverified" to "Plugin não oficial", "plugin_unverified_msg" to "Este plugin não está assinado com a chave oficial Krylo. Abrir e passar o ficheiro/pasta selecionado?", "root_sui_not_running" to "O Sui não está ativo: verifica o módulo Magisk Sui e reinicia, depois tenta novamente.", "root_timeout" to "Backend privilegiado sem resposta: operação interrompida", "clone_shared_key_warn" to "Todos os clones Krylo partilham a mesma chave local de assinatura: se a perderes ao desinstalar o Krylo, os clones não poderão ser atualizados com a mesma assinatura.")
+            "it" to mapOf("incoming_too_big" to "File troppo grande o spazio insufficiente: non salvato", "archive_conflicts" to "Conflitti nell'estrazione", "archive_conflict_msg" to "Questi file esistono già e non saranno sovrascritti:", "plugin_unverified" to "Plugin non ufficiale", "plugin_unverified_msg" to "Questo plugin non è firmato con la chiave ufficiale Krylo. Aprirlo e passargli il file/cartella selezionati?", "root_sui_not_running" to "Sui non è attivo: verifica il modulo Magisk Sui e riavvia, poi riprova.", "root_timeout" to "Backend privilegiato non risponde: operazione interrotta", "clone_shared_key_warn" to "Tutti i cloni Krylo condividono la stessa chiave di firma locale: se la perdi disinstallando Krylo, i cloni non potranno essere aggiornati con la stessa firma.", "incoming_private_blocked" to "File bloccato: proviene dai dati privati di Krylo Manager e non viene copiato", "incoming_unreadable" to "File non leggibile: l'altra app non ha concesso l'accesso o il file non è più disponibile", "incoming_failed" to "Salvataggio del file in arrivo non riuscito", "zip_sources_kept" to "Originali conservati: non è stato possibile verificare che lo ZIP contenga tutto", "zip_partial" to "Attenzione: alcuni file non erano leggibili e non sono entrati nello ZIP", "extract_too_many_entries" to "Archivio con troppe voci: estrazione interrotta", "extract_skipped_entries" to "%1\$d voci saltate (percorsi non sicuri o tipi non supportati)", "residue_restored" to "Ripristinati %1\$d file da operazioni interrotte"),
+            "en" to mapOf("incoming_too_big" to "File too large or not enough space: not saved", "archive_conflicts" to "Extraction conflicts", "archive_conflict_msg" to "These files already exist and will not be overwritten:", "plugin_unverified" to "Unofficial plugin", "plugin_unverified_msg" to "This plugin is not signed with the official Krylo key. Open it and pass the selected file/folder?", "root_sui_not_running" to "Sui is not active: check the Sui Magisk module and reboot, then try again.", "root_timeout" to "Privileged backend is not responding: operation stopped", "clone_shared_key_warn" to "All Krylo clones share the same local signing key: if you lose it by uninstalling Krylo, clones cannot be updated with the same signature.", "incoming_private_blocked" to "Blocked: this file comes from Krylo Manager private data and will not be copied", "incoming_unreadable" to "File not readable: the other app did not grant access or the file is no longer available", "incoming_failed" to "Saving the incoming file failed", "zip_sources_kept" to "Originals kept: could not verify the ZIP contains everything", "zip_partial" to "Warning: some files were not readable and are not in the ZIP", "extract_too_many_entries" to "Archive has too many entries: extraction stopped", "extract_skipped_entries" to "%1\$d entries skipped (unsafe paths or unsupported types)", "residue_restored" to "Restored %1\$d files from interrupted operations"),
+            "es" to mapOf("incoming_too_big" to "Archivo demasiado grande o espacio insuficiente: no guardado", "archive_conflicts" to "Conflictos de extracción", "archive_conflict_msg" to "Estos archivos ya existen y no se sobrescribirán:", "plugin_unverified" to "Plugin no oficial", "plugin_unverified_msg" to "Este plugin no está firmado con la clave oficial de Krylo. ¿Abrirlo y pasarle el archivo/carpeta seleccionado?", "root_sui_not_running" to "Sui no está activo: comprueba el módulo Magisk Sui y reinicia, luego inténtalo de nuevo.", "root_timeout" to "El backend privilegiado no responde: operación detenida", "clone_shared_key_warn" to "Todos los clones Krylo comparten la misma clave local de firma: si la pierdes al desinstalar Krylo, los clones no podrán actualizarse con la misma firma.", "incoming_private_blocked" to "Archivo bloqueado: procede de los datos privados de Krylo Manager y no se copiará", "incoming_unreadable" to "Archivo no legible: la otra app no concedió acceso o ya no está disponible", "incoming_failed" to "No se pudo guardar el archivo entrante", "zip_sources_kept" to "Originales conservados: no se pudo verificar que el ZIP contenga todo", "zip_partial" to "Atención: algunos archivos no eran legibles y no entraron en el ZIP", "extract_too_many_entries" to "Archivo con demasiadas entradas: extracción detenida", "extract_skipped_entries" to "%1\$d entradas omitidas (rutas no seguras o tipos no compatibles)", "residue_restored" to "Restaurados %1\$d archivos de operaciones interrumpidas"),
+            "fr" to mapOf("incoming_too_big" to "Fichier trop grand ou espace insuffisant : non enregistré", "archive_conflicts" to "Conflits d'extraction", "archive_conflict_msg" to "Ces fichiers existent déjà et ne seront pas écrasés :", "plugin_unverified" to "Plugin non officiel", "plugin_unverified_msg" to "Ce plugin n'est pas signé avec la clé officielle Krylo. L'ouvrir et lui transmettre le fichier/dossier sélectionné ?", "root_sui_not_running" to "Sui n'est pas actif : vérifiez le module Magisk Sui et redémarrez, puis réessayez.", "root_timeout" to "Le backend privilégié ne répond pas : opération arrêtée", "clone_shared_key_warn" to "Tous les clones Krylo partagent la même clé locale de signature : si vous la perdez en désinstallant Krylo, les clones ne pourront pas être mis à jour avec la même signature.", "incoming_private_blocked" to "Fichier bloqué : il provient des données privées de Krylo Manager et ne sera pas copié", "incoming_unreadable" to "Fichier illisible : l'autre application n'a pas accordé l'accès ou il n'est plus disponible", "incoming_failed" to "Échec de l'enregistrement du fichier entrant", "zip_sources_kept" to "Originaux conservés : impossible de vérifier que le ZIP contient tout", "zip_partial" to "Attention : certains fichiers étaient illisibles et ne sont pas dans le ZIP", "extract_too_many_entries" to "Archive avec trop d'entrées : extraction arrêtée", "extract_skipped_entries" to "%1\$d entrées ignorées (chemins dangereux ou types non pris en charge)", "residue_restored" to "%1\$d fichiers restaurés depuis des opérations interrompues"),
+            "de" to mapOf("incoming_too_big" to "Datei zu groß oder nicht genug Speicher: nicht gespeichert", "archive_conflicts" to "Konflikte beim Entpacken", "archive_conflict_msg" to "Diese Dateien existieren bereits und werden nicht überschrieben:", "plugin_unverified" to "Inoffizielles Plugin", "plugin_unverified_msg" to "Dieses Plugin ist nicht mit dem offiziellen Krylo-Schlüssel signiert. Öffnen und ausgewählte Datei/Ordner übergeben?", "root_sui_not_running" to "Sui ist nicht aktiv: Sui-Magisk-Modul prüfen und neu starten, dann erneut versuchen.", "root_timeout" to "Privilegiertes Backend antwortet nicht: Vorgang gestoppt", "clone_shared_key_warn" to "Alle Krylo-Klone teilen denselben lokalen Signaturschlüssel: Geht er durch Deinstallation von Krylo verloren, können Klone nicht mit derselben Signatur aktualisiert werden.", "incoming_private_blocked" to "Datei blockiert: Sie stammt aus privaten Krylo-Manager-Daten und wird nicht kopiert", "incoming_unreadable" to "Datei nicht lesbar: Die andere App hat keinen Zugriff gewährt oder sie ist nicht mehr verfügbar", "incoming_failed" to "Eingehende Datei konnte nicht gespeichert werden", "zip_sources_kept" to "Originale behalten: Es konnte nicht geprüft werden, ob das ZIP alles enthält", "zip_partial" to "Achtung: Einige Dateien waren nicht lesbar und sind nicht im ZIP", "extract_too_many_entries" to "Archiv mit zu vielen Einträgen: Entpacken gestoppt", "extract_skipped_entries" to "%1\$d Einträge übersprungen (unsichere Pfade oder nicht unterstützte Typen)", "residue_restored" to "%1\$d Dateien aus unterbrochenen Vorgängen wiederhergestellt"),
+            "pt" to mapOf("incoming_too_big" to "Ficheiro demasiado grande ou espaço insuficiente: não guardado", "archive_conflicts" to "Conflitos de extração", "archive_conflict_msg" to "Estes ficheiros já existem e não serão substituídos:", "plugin_unverified" to "Plugin não oficial", "plugin_unverified_msg" to "Este plugin não está assinado com a chave oficial Krylo. Abrir e passar o ficheiro/pasta selecionado?", "root_sui_not_running" to "O Sui não está ativo: verifica o módulo Magisk Sui e reinicia, depois tenta novamente.", "root_timeout" to "Backend privilegiado sem resposta: operação interrompida", "clone_shared_key_warn" to "Todos os clones Krylo partilham a mesma chave local de assinatura: se a perderes ao desinstalar o Krylo, os clones não poderão ser atualizados com a mesma assinatura.", "incoming_private_blocked" to "Ficheiro bloqueado: vem dos dados privados do Krylo Manager e não será copiado", "incoming_unreadable" to "Ficheiro ilegível: a outra app não concedeu acesso ou já não está disponível", "incoming_failed" to "Não foi possível guardar o ficheiro recebido", "zip_sources_kept" to "Originais mantidos: não foi possível verificar se o ZIP contém tudo", "zip_partial" to "Atenção: alguns ficheiros eram ilegíveis e não entraram no ZIP", "extract_too_many_entries" to "Arquivo com entradas a mais: extração interrompida", "extract_skipped_entries" to "%1\$d entradas ignoradas (caminhos inseguros ou tipos não suportados)", "residue_restored" to "Restaurados %1\$d ficheiros de operações interrompidas")
         )
         private val STRINGS39: Map<String, Map<String, String>> = mapOf(
             "it" to mapOf("select_flagged" to "Seleziona segnalati", "deselect_flagged" to "Deseleziona segnalati", "clean_stale_skipped" to "Alcuni file sono cambiati dopo l'analisi e non sono stati spostati: rifai l'analisi", "clean_keeper_warn" to "Attenzione: la selezione include l'originale da conservare o file non segnalati. Se sposti anche l'originale, nel cestino finiscono tutte le copie.", "upd_verify_signature" to "Download bloccato: l'APK scaricato è firmato con un certificato diverso da Krylo Manager installata (canale diverso). File eliminato, niente installazione."),
@@ -914,7 +950,7 @@ class MainActivity : Activity() {
         private val STRINGS23: Map<String, Map<String, String>> = mapOf(
             "it" to mapOf(
                 "sec_sub" to "Internet per aggiornamenti GitHub (disattivabili) e plugin ufficiali su tocco, niente tracciamento",
-                "sec_msg" to "In questa beta Krylo Manager ha il permesso internet per il controllo aggiornamenti e, solo se tocchi un plugin ufficiale nel catalogo, per scaricarlo da GitHub: con il toggle attivo contatta GitHub (release pubbliche di Orkxrate/Krylo) al massimo una volta al giorno e scarica l'APK da GitHub solo se tocchi Scarica e installa. Nessun file inviato, nessun tracciamento, nessuna pubblicità. Toggle spento = nessun controllo automatico; restano solo azioni manuali che tocchi tu (controllo aggiornamenti o download plugin ufficiale).\n\nNon è un client email e non può filtrare lo spam della tua casella: quello lo fa il provider email (Gmail ecc.).\n\nProtezioni attive:\n- Link e QR: prima di aprire mostra destinazione vera e avvisa su http, indirizzi IP, nomi camuffati e azioni email/SMS/telefono.\n- File in arrivo da altre app: nomi ripuliti, mai scritture fuori da Download/cache.\n- Archivi: estrazione bloccata fuori dalla cartella scelta e limite anti zip-bomb sullo spazio libero.\n- Dati privati (chiave clone, firma, impostazioni) esclusi da backup e condivisione.\n- APK: installazione solo con conferma/selettore di sistema; controlla sempre la provenienza.\n- Aggiornamenti: download in Download verificato (dimensione, SHA-256 se dichiarato, package e versionCode reale dell'APK) prima di proporre l'installazione; mai una versione uguale o più vecchia.",
+                "sec_msg" to "In questa beta Krylo Manager ha il permesso internet per il controllo aggiornamenti e, solo se tocchi un plugin ufficiale nel catalogo, per scaricarlo da GitHub: con il toggle attivo contatta GitHub (release pubbliche di Orkxrate/Krylo) al massimo una volta al giorno e scarica l'APK da GitHub solo se tocchi Scarica e installa. Nessun file inviato, nessun tracciamento, nessuna pubblicità. Toggle spento = nessun controllo automatico; restano solo azioni manuali che tocchi tu (controllo aggiornamenti o download plugin ufficiale).\n\nNon è un client email e non può filtrare lo spam della tua casella: quello lo fa il provider email (Gmail ecc.).\n\nProtezioni attive:\n- Link e QR: prima di aprire mostra destinazione vera e avvisa su http, indirizzi IP, nomi camuffati e azioni email/SMS/telefono.\n- File in arrivo da altre app: nomi ripuliti, mai scritture fuori da Download/cache.\n- Archivi: estrazione bloccata fuori dalla cartella scelta e limite anti zip-bomb sullo spazio libero.\n- Dati privati (chiave clone, firma, impostazioni) esclusi da backup e condivisione.\n- APK: installazione solo con conferma/selettore di sistema; controlla sempre la provenienza.\n- Aggiornamenti: download in cache privata verificato (dimensione, SHA-256 se dichiarato, package e versionCode reale dell'APK) prima di proporre l'installazione; mai una versione uguale o più vecchia.",
                 "qr_scan_sub" to "QR, DataMatrix, PDF417, EAN, Code 128 e altri: decodifica locale, nessuna rete per la scansione",
                 "perm_msg" to "Per leggere e gestire i file serve l'accesso alla memoria. I file restano sul telefono: in questa beta internet serve solo al controllo aggiornamenti GitHub, disattivabile in Impostazioni.",
                 "about_desc" to "File manager e pulizia onesta. Nessuna pubblicità, nessun tracciamento. In questa beta internet serve solo al controllo aggiornamenti GitHub (disattivabile).",
@@ -942,13 +978,13 @@ class MainActivity : Activity() {
                 "upd_verify_size" to "Download bloccato: dimensione diversa da quella dichiarata da GitHub. File eliminato, niente installazione.",
                 "upd_verify_sha" to "Download bloccato: SHA-256 diverso da quello dichiarato nelle note. File eliminato, niente installazione.",
                 "upd_verify_pkg" to "Download bloccato: l'APK scaricato non è un aggiornamento valido di Krylo Manager (package o versionCode non superiore). File eliminato, niente installazione.",
-                "upd_downloaded" to "Aggiornamento scaricato e verificato in Download: scegli/conferma l'installer di sistema",
+                "upd_downloaded" to "Aggiornamento scaricato e verificato in cache privata: scegli/conferma l'installer di sistema",
                 "upd_current" to "Installata",
                 "upd_new" to "Nuova"
             ),
             "en" to mapOf(
                 "sec_sub" to "Internet for GitHub updates (can be turned off) and official plugins on tap, no tracking",
-                "sec_msg" to "In this beta Krylo Manager has the internet permission for update checks and, only if you tap an official plugin in the catalog, to download it from GitHub: with the toggle on it contacts GitHub (public Orkxrate/Krylo releases) at most once a day and downloads the APK from GitHub only if you tap Download and install. No files sent, no tracking, no ads. Toggle off = no automatic checks; only manual actions you tap remain (update check or official plugin download).\n\nIt is not an email client and cannot filter your mailbox spam: your email provider does that.\n\nActive protections:\n- Links & QR: shows the real destination first and warns about http, IP addresses, disguised names and email/SMS/phone actions.\n- Files from other apps: names sanitized, never writes outside Download/cache.\n- Archives: extraction blocked outside the chosen folder, anti zip-bomb free-space limit.\n- Private data (clone key, signature, settings) excluded from backup and sharing.\n- APKs: install only with system confirmation/chooser; always check the source.\n- Updates: download to Download verified (size, SHA-256 if declared, package and real APK versionCode) before install is offered; never an equal or older version.",
+                "sec_msg" to "In this beta Krylo Manager has the internet permission for update checks and, only if you tap an official plugin in the catalog, to download it from GitHub: with the toggle on it contacts GitHub (public Orkxrate/Krylo releases) at most once a day and downloads the APK from GitHub only if you tap Download and install. No files sent, no tracking, no ads. Toggle off = no automatic checks; only manual actions you tap remain (update check or official plugin download).\n\nIt is not an email client and cannot filter your mailbox spam: your email provider does that.\n\nActive protections:\n- Links & QR: shows the real destination first and warns about http, IP addresses, disguised names and email/SMS/phone actions.\n- Files from other apps: names sanitized, never writes outside Download/cache.\n- Archives: extraction blocked outside the chosen folder, anti zip-bomb free-space limit.\n- Private data (clone key, signature, settings) excluded from backup and sharing.\n- APKs: install only with system confirmation/chooser; always check the source.\n- Updates: download to private cache verified (size, SHA-256 if declared, package and real APK versionCode) before install is offered; never an equal or older version.",
                 "qr_scan_sub" to "QR, DataMatrix, PDF417, EAN, Code 128 and more: local decoding, no network for scanning",
                 "perm_msg" to "File access is needed to read and manage files. Files stay on the phone: in this beta internet is only for GitHub update checks, which can be turned off in Settings.",
                 "about_desc" to "File manager and honest cleaning. No ads, no tracking. In this beta internet is only for GitHub update checks (can be turned off).",
@@ -976,7 +1012,7 @@ class MainActivity : Activity() {
                 "upd_verify_size" to "Download blocked: size differs from GitHub's declared size. File deleted, nothing installed.",
                 "upd_verify_sha" to "Download blocked: SHA-256 differs from the one declared in the notes. File deleted, nothing installed.",
                 "upd_verify_pkg" to "Download blocked: the downloaded APK is not a valid Krylo Manager update (package or versionCode not higher). File deleted, nothing installed.",
-                "upd_downloaded" to "Update downloaded and verified in Download: choose/confirm the system installer",
+                "upd_downloaded" to "Update downloaded and verified in private cache: choose/confirm the system installer",
                 "upd_current" to "Installed",
                 "upd_new" to "New"
             ),
@@ -1010,7 +1046,7 @@ class MainActivity : Activity() {
                 "upd_verify_size" to "Descarga bloqueada: tamaño distinto del declarado por GitHub. Archivo eliminado, nada instalado.",
                 "upd_verify_sha" to "Descarga bloqueada: SHA-256 distinto del declarado en las notas. Archivo eliminado, nada instalado.",
                 "upd_verify_pkg" to "Descarga bloqueada: el APK descargado no es una actualización válida de Krylo Manager (paquete o versionCode no superior). Archivo eliminado, nada instalado.",
-                "upd_downloaded" to "Actualización descargada y verificada en Descargas: elige/confirma el instalador del sistema",
+                "upd_downloaded" to "Actualización descargada y verificada en caché privada: elige/confirma el instalador del sistema",
                 "upd_current" to "Instalada",
                 "upd_new" to "Nueva"
             ),
@@ -1044,7 +1080,7 @@ class MainActivity : Activity() {
                 "upd_verify_size" to "Téléchargement bloqué : taille différente de celle déclarée par GitHub. Fichier supprimé, rien installé.",
                 "upd_verify_sha" to "Téléchargement bloqué : SHA-256 différent de celui déclaré dans les notes. Fichier supprimé, rien installé.",
                 "upd_verify_pkg" to "Téléchargement bloqué : l'APK téléchargé n'est pas une mise à jour Krylo Manager valide (package ou versionCode non supérieur). Fichier supprimé, rien installé.",
-                "upd_downloaded" to "Mise à jour téléchargée et vérifiée dans Téléchargements : choisissez/confirmez l'installateur système",
+                "upd_downloaded" to "Mise à jour téléchargée et vérifiée en cache privé : choisissez/confirmez l'installateur système",
                 "upd_current" to "Installée",
                 "upd_new" to "Nouvelle"
             ),
@@ -1078,7 +1114,7 @@ class MainActivity : Activity() {
                 "upd_verify_size" to "Download blockiert: Größe weicht von GitHubs Angabe ab. Datei gelöscht, nichts installiert.",
                 "upd_verify_sha" to "Download blockiert: SHA-256 weicht von den Notizen ab. Datei gelöscht, nichts installiert.",
                 "upd_verify_pkg" to "Download blockiert: das APK ist kein gültiges Krylo Manager-Update (Paket oder versionCode nicht höher). Datei gelöscht, nichts installiert.",
-                "upd_downloaded" to "Update in Downloads heruntergeladen und geprüft: System-Installer wählen/bestätigen",
+                "upd_downloaded" to "Update im privaten Cache heruntergeladen und geprüft: System-Installer wählen/bestätigen",
                 "upd_current" to "Installiert",
                 "upd_new" to "Neu"
             ),
@@ -1112,7 +1148,7 @@ class MainActivity : Activity() {
                 "upd_verify_size" to "Transferência bloqueada: tamanho diferente do declarado pelo GitHub. Ficheiro eliminado, nada instalado.",
                 "upd_verify_sha" to "Transferência bloqueada: SHA-256 diferente do declarado nas notas. Ficheiro eliminado, nada instalado.",
                 "upd_verify_pkg" to "Transferência bloqueada: o APK transferido não é uma atualização Krylo Manager válida (pacote ou versionCode não superior). Ficheiro eliminado, nada instalado.",
-                "upd_downloaded" to "Atualização transferida e verificada em Downloads: escolha/confirme o instalador do sistema",
+                "upd_downloaded" to "Atualização transferida e verificada em cache privada: escolha/confirme o instalador do sistema",
                 "upd_current" to "Instalada",
                 "upd_new" to "Nova"
             )
@@ -1941,7 +1977,7 @@ class MainActivity : Activity() {
             categories.firstOrNull { it.first == cat }?.let { categoryFilter = it.first to it.third }
         }
         if (savedInstanceState != null && restoreTab == "file") showFiles()
-        if (Build.VERSION.SDK_INT >= 33 &&
+        if (savedInstanceState == null && Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 42)
@@ -1949,7 +1985,14 @@ class MainActivity : Activity() {
         // P0: INSTALL_RESULT va solo al receiver non esportato.
         // MainActivity è esportata: un intent esterno con questa azione
         // (e un EXTRA_INTENT annidato) viene ignorato, mai lanciato.
-        if (intent.action != InstallResultReceiver.ACTION_INSTALL_RESULT) handleIncomingIntent(intent)
+        // P2: solo al primo avvio. recreate() (tema/lingua/font/sfondo in
+        // Impostazioni) ricrea l'activity con l'intent ORIGINALE: senza
+        // guard, un file aperto con Krylo veniva ricopiato in Download e
+        // un APK reinstallato a ogni cambio impostazione. I nuovi intent
+        // a caldo arrivano da onNewIntent.
+        if (savedInstanceState == null &&
+            intent.action != InstallResultReceiver.ACTION_INSTALL_RESULT)
+            handleIncomingIntent(intent)
         intent = Intent()
         // Update checker canary 1.4.6: controllo automatico solo ad
         // avvio normale (mai sopra installazioni/file in arrivo),
@@ -1959,6 +2002,8 @@ class MainActivity : Activity() {
             window.decorView.postDelayed({ checkForUpdates(false) }, 1500)
         cleanupStaleMediaStoreOnce()
         cleanupInstalledUpdateApk()
+        cleanupInstallCacheStale()
+        if (savedInstanceState == null) sweepResiduesAtStartup()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -1994,6 +2039,483 @@ class MainActivity : Activity() {
         }
         return n
     }
+    // P1: dati privati mai in ingresso. Il manifest accetta scheme=file e
+    // content: un'altra app poteva far copiare in Download (o installare)
+    // file dai dati privati di Krylo (filesDir/clonekey, shared_prefs...)
+    // con un URI artefatto, aggirando la protezione di FileShareProvider.
+    // Qui si scarta ogni URI che RISOLVE dentro filesDir.parentFile (e
+    // l'equivalente device-protected), cache esclusa come in
+    // FileShareProvider: nella cache non ci sono segreti e ci passano
+    // update/plugin verificati e anteprime archivio che Krylo stessa
+    // condivide all'installer/chooser. I content legittimi (MediaStore,
+    // DocumentsProvider, provider di altre app con grant) non risolvono
+    // in quel percorso e passano invariati; file:// fuori dai dati
+    // privati resta accettato come prima.
+    private fun privateAppRoots(): List<String> {
+        val roots = mutableListOf<File>()
+        filesDir.parentFile?.let { roots.add(it) }
+        if (Build.VERSION.SDK_INT >= 24) try {
+            createDeviceProtectedStorageContext().filesDir.parentFile?.let { roots.add(it) }
+        } catch (e: Exception) { }
+        return roots.map { try { it.canonicalPath } catch (e: Exception) { it.absolutePath } }
+            .distinct()
+    }
+    private fun isInPrivateAppData(path: String): Boolean {
+        if (path.isBlank()) return false
+        val canon = try { File(path).canonicalPath } catch (e: Exception) { return true }
+        val caches = mutableListOf(cacheDir)
+        if (Build.VERSION.SDK_INT >= 24) try {
+            caches.add(createDeviceProtectedStorageContext().cacheDir)
+        } catch (e: Exception) { }
+        val inCache = caches.any {
+            val c = try { it.canonicalPath } catch (e: Exception) { it.absolutePath }
+            canon == c || canon.startsWith(c + "/")
+        }
+        if (inCache) return false
+        return privateAppRoots().any { canon == it || canon.startsWith(it + "/") }
+    }
+    private fun incomingUriBlocked(uri: Uri): Boolean {
+        val scheme = uri.scheme?.lowercase(Locale.ROOT)
+        val candidates = mutableListOf<String>()
+        when (scheme) {
+            // file:// non e' piu' dichiarato nel manifest e non viene
+            // mai aperto: i mittenti moderni usano content:// con grant.
+            "file" -> return true
+            // Risorse di altre app: non risolvono in file privati nostri.
+            "android.resource" -> return false
+            "content" -> {
+                val authority = uri.authority ?: ""
+                val path = uri.path ?: ""
+                when {
+                    authority == "$packageName.fileprovider" -> {
+                        // FileShareProvider: percorso assoluto, con fallback
+                        // legacy relativo alla memoria interna.
+                        candidates.add(path)
+                        candidates.add(Environment.getExternalStorageDirectory()
+                            .absolutePath + "/" + path.removePrefix("/"))
+                    }
+                    authority == "com.android.externalstorage.documents" -> {
+                        // Document id "primary:Download/x" (o tree/.../document/...)
+                        val docId = uri.lastPathSegment ?: ""
+                        if (docId.startsWith("primary:"))
+                            candidates.add(Environment.getExternalStorageDirectory()
+                                .absolutePath + "/" + docId.removePrefix("primary:"))
+                        else if (path.startsWith("/")) candidates.add(path)
+                    }
+                    // Altri provider: se il path sembra un percorso file
+                    // assoluto lo si controlla; gli id opachi (MediaStore
+                    // /external/file/123, /document/...) non cadono nei
+                    // dati privati e passano.
+                    path.startsWith("/") -> candidates.add(path)
+                }
+                // Provider con percorso annidato nel document id, es.
+                // downloads "raw:/data/..." o segmenti assoluti codificati.
+                for (segment in uri.pathSegments) {
+                    if (segment.startsWith("/")) candidates.add(segment)
+                    if (segment.contains(":/"))
+                        candidates.add(segment.substringAfter(':'))
+                }
+            }
+            // Scheme non previsti (http, intent, ...): mai aprire stream.
+            else -> return true
+        }
+        return candidates.any { isInPrivateAppData(it) }
+    }
+    // P1: cache/install non deve accumulare APK aperti da altre app.
+    // Pulizia sicura: solo file regolari diretti nella cartella, piu'
+    // vecchi di 24h, mai quello in attesa di permesso installazione e
+    // mai symlink seguiti (deleteTree scollega senza seguire).
+    private fun cleanupInstallCacheStale() {
+        thread {
+            try {
+                val pending = setOfNotNull(
+                    prefs.getString("pending_install_path", null),
+                    prefs.getString("pending_update_apk", null))
+                val cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000
+                for (name in listOf("install", "update", "plugins", "incoming-view")) {
+                    File(cacheDir, name).listFiles()?.forEach { f ->
+                        if (f.absolutePath in pending) return@forEach
+                        if (f.lastModified() in 1 until cutoff)
+                            SafeFileOps.deleteTree(f)
+                    }
+                }
+            } catch (e: Exception) { }
+        }
+    }
+    // Residui .krylo-*.part/.tmp e backup orfani (crash a meta'
+    // operazione): sweeper SafeFileOps sulle cartelle note, in
+    // background al primo avvio. Ripristini segnalati, rimozioni no.
+    private fun sweepResiduesAtStartup() {
+        thread {
+            try {
+                val dirs = listOfNotNull(
+                    Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_DOWNLOADS),
+                    Environment.getExternalStorageDirectory(),
+                    cacheDir, externalCacheDir)
+                var restored = 0
+                for (dir in dirs) {
+                    val report = SafeFileOps.sweepResidues(dir, maxDepth = 1)
+                    restored += report.restored.size
+                    if (report.restored.isNotEmpty() || report.keptAmbiguous.isNotEmpty())
+                        android.util.Log.i("Krylo Manager",
+                            "sweep ${dir.absolutePath}: restored=${report.restored.size} " +
+                                "kept=${report.keptAmbiguous.size} removed=${report.removed.size}")
+                }
+                if (restored > 0) runOnUiThread {
+                    toast(String.format(Locale.ROOT, t("residue_restored"), restored), true)
+                    refresh(true)
+                }
+            } catch (e: Exception) { }
+        }
+    }
+    // Dopo il commit PackageInstaller il sistema ha la sua copia: la
+    // copia in cache/install si puo' eliminare subito (successo o
+    // errore). I file dell'utente fuori dalla cache non si toccano.
+    private fun deleteInstallCacheCopy(f: File) {
+        try {
+            val dir = File(cacheDir, "install").canonicalPath
+            val canon = f.canonicalPath
+            val pending = prefs.getString("pending_install_path", null)
+            if (canon.startsWith(dir + "/") && f.absolutePath != pending)
+                SafeFileOps.deleteTree(f)
+        } catch (e: Exception) { }
+    }
+
+    private data class IncomingMeta(val displayName: String?, val size: Long?)
+
+    private fun queryIncomingMeta(uri: Uri): IncomingMeta {
+        var displayName: String? = null
+        var size: Long? = null
+        try {
+            contentResolver.query(uri, null, null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val iName = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (iName >= 0 && !c.isNull(iName)) displayName = c.getString(iName)
+                    val iSize = c.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                    if (iSize >= 0 && !c.isNull(iSize)) size = c.getLong(iSize)
+                }
+            }
+        } catch (e: Exception) { }
+        return IncomingMeta(displayName, size)
+    }
+
+    private fun queryUriColumn(uri: Uri, column: String): String? {
+        return try {
+            contentResolver.query(uri, arrayOf(column), null, null, null)?.use { c ->
+                val idx = c.getColumnIndex(column)
+                if (idx >= 0 && c.moveToFirst() && !c.isNull(idx)) c.getString(idx) else null
+            }
+        } catch (e: Exception) { null }
+    }
+
+    private fun queryMediaStoreData(collection: Uri, id: Long): String? {
+        return try {
+            contentResolver.query(collection,
+                arrayOf(android.provider.MediaStore.MediaColumns.DATA),
+                android.provider.MediaStore.MediaColumns._ID + "=?",
+                arrayOf(id.toString()), null)?.use { c ->
+                val idx = c.getColumnIndex(android.provider.MediaStore.MediaColumns.DATA)
+                if (idx >= 0 && c.moveToFirst() && !c.isNull(idx)) c.getString(idx) else null
+            }
+        } catch (e: Exception) { null }
+    }
+
+    // Un percorso candidato diventa "originale" solo se esiste, e' un
+    // file leggibile, non sta nei dati privati Krylo e concorda con
+    // nome/dimensione dichiarati dal provider. Se qualcosa non torna,
+    // niente fiducia: si passa alla cache privata temporanea.
+    private fun validResolvedOriginal(path: String?, meta: IncomingMeta): File? {
+        if (path.isNullOrBlank() || isInPrivateAppData(path)) return null
+        val file = try { File(path).canonicalFile } catch (e: Exception) { return null }
+        if (isInPrivateAppData(file.absolutePath)) return null
+        if (!file.isFile || !file.canRead()) return null
+        val expectedName = meta.displayName?.let { safeIncomingName(it, "") }
+        if (!expectedName.isNullOrEmpty() && !file.name.equals(expectedName, ignoreCase = true))
+            return null
+        if (meta.size != null && meta.size >= 0 && file.length() != meta.size) return null
+        return file
+    }
+
+    private fun documentIdOf(uri: Uri): String? {
+        return try {
+            when {
+                android.provider.DocumentsContract.isDocumentUri(this, uri) ->
+                    android.provider.DocumentsContract.getDocumentId(uri)
+                uri.pathSegments.contains("tree") ->
+                    android.provider.DocumentsContract.getTreeDocumentId(uri)
+                else -> uri.lastPathSegment
+            }
+        } catch (e: Exception) { uri.lastPathSegment }
+    }
+
+    // ACTION_VIEW = Apri con: si apre l'ORIGINALE. Mai copia in
+    // Download (era il bug "nome (1)" sui file gia' scaricati).
+    // Risoluzione sicura per provider noti; gli URI opachi non
+    // risolvibili finiscono in cache privata temporanea, invisibile.
+    private fun resolveViewOriginal(uri: Uri, meta: IncomingMeta): File? {
+        val primaryRoot = Environment.getExternalStorageDirectory().absolutePath
+        val authority = uri.authority ?: ""
+        val candidates = mutableListOf<String?>()
+        when (authority) {
+            "$packageName.fileprovider" ->
+                candidates.addAll(IncomingUriPaths.ownProviderCandidates(uri.path, primaryRoot))
+            "com.android.externalstorage.documents" -> {
+                documentIdOf(uri)?.let {
+                    candidates.add(IncomingUriPaths.externalStorageDocumentPath(it, primaryRoot))
+                }
+            }
+            "com.android.providers.downloads.documents" -> {
+                val docId = documentIdOf(uri).orEmpty()
+                candidates.add(IncomingUriPaths.downloadsDocumentPath(docId))
+                IncomingUriPaths.numericDocumentId(docId)?.let { id ->
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        candidates.add(queryMediaStoreData(
+                            android.provider.MediaStore.Downloads.getContentUri(
+                                android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY), id))
+                    }
+                    candidates.add(queryMediaStoreData(
+                        Uri.parse("content://downloads/public_downloads"), id))
+                    candidates.add(queryMediaStoreData(
+                        android.provider.MediaStore.Files.getContentUri("external"), id))
+                }
+            }
+            "com.android.providers.media.documents" -> {
+                documentIdOf(uri)?.let { docId ->
+                    IncomingUriPaths.mediaDocument(docId)?.let { (type, id) ->
+                        val collection = when (type) {
+                            "image" -> android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                            "video" -> android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                            "audio" -> android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                            else -> android.provider.MediaStore.Files.getContentUri("external")
+                        }
+                        candidates.add(queryMediaStoreData(collection, id))
+                    }
+                }
+            }
+        }
+        // MediaStore diretto (content://media/external/.../id) e altri
+        // provider di sistema: DATA e RELATIVE_PATH+DISPLAY_NAME.
+        // validResolvedOriginal impone nome/dimensione coerenti.
+        candidates.add(queryUriColumn(uri, android.provider.MediaStore.MediaColumns.DATA))
+        if (Build.VERSION.SDK_INT >= 29) {
+            val relative = queryUriColumn(uri, android.provider.MediaStore.MediaColumns.RELATIVE_PATH)
+            candidates.add(IncomingUriPaths.relativeMediaPath(
+                relative, meta.displayName, primaryRoot))
+        }
+        for (candidate in candidates) {
+            validResolvedOriginal(candidate, meta)?.let { return it }
+        }
+        return null
+    }
+
+    private fun isInternallyHandledView(fileName: String): Boolean {
+        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return ext in videoExts || ext in setOf(
+            "pdf", "mp3", "wav", "ogg", "flac", "m4a", "aac", "opus",
+            "zip", "rar", "7z", "tar", "gz", "tgz", "xz", "txt", "log", "md",
+            "json", "xml", "csv", "ini", "sh", "kt", "java", "py", "html",
+            "css", "js", "php", "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic")
+    }
+
+    private fun showOriginalInFiles(file: File) {
+        file.parentFile?.let { currentDir = it }
+        categoryFilter = null
+        selected.clear(); selected.add(file.absolutePath)
+        tab = "file"; buildBottomNav(); showFiles()
+        scrollView.post {
+            rowViews[file.absolutePath]?.first?.let { row ->
+                if (animationsOn()) scrollView.smoothScrollTo(0, (row.parent as View).top)
+                else scrollView.scrollTo(0, (row.parent as View).top)
+            }
+        }
+    }
+
+    private fun handleViewIncoming(uri: Uri, displayName: String) {
+        thread {
+            val meta = queryIncomingMeta(uri)
+            val name = safeIncomingName(meta.displayName ?: displayName)
+            val original = resolveViewOriginal(uri, meta)
+            if (original != null) {
+                runOnUiThread {
+                    showOriginalInFiles(original)
+                    if (isInternallyHandledView(original.name)) {
+                        openFile(original, externalPreview = true)
+                    } else {
+                        // Tipo non gestito: originale selezionato nella
+                        // sua cartella, nessuna copia e nessun nuovo
+                        // selettore che rimanda a Krylo in loop.
+                        toast(t("no_app_open"), true)
+                    }
+                }
+                return@thread
+            }
+            if (!isInternallyHandledView(name)) {
+                runOnUiThread { toast(t("no_app_open"), true) }
+                return@thread
+            }
+            // URI opaco non risolvibile: copia temporanea SOLO in
+            // cache privata per anteprima. Mai Download, mai "(1)"
+            // visibile all'utente; pulizia stale esistente.
+            try {
+                val dir = File(cacheDir, "incoming-view").apply { mkdirs() }
+                val stream = try { contentResolver.openInputStream(uri) }
+                    catch (e: SecurityException) { null }
+                    catch (e: java.io.FileNotFoundException) { null }
+                if (stream == null) throw Exception(t("incoming_unreadable"))
+                val cached = stream.use { input ->
+                    SafeFileOps.writeStreamToUnique(input, dir, name,
+                        32L * 1024 * 1024 * 1024)
+                } ?: throw Exception(t("incoming_too_big"))
+                if (isInPrivateAppData(cached.absolutePath) &&
+                    !cached.absolutePath.startsWith(cacheDir.canonicalPath + "/")) {
+                    SafeFileOps.deleteTree(cached)
+                    throw Exception(t("incoming_private_blocked"))
+                }
+                runOnUiThread { openFile(cached, externalPreview = true) }
+            } catch (e: Exception) {
+                runOnUiThread { toast(e.message ?: t("incoming_unreadable"), true) }
+            }
+        }
+    }
+
+
+    private fun saveSharedText(sharedText: String, preview: Boolean) {
+        thread {
+            try {
+                val dir = if (preview) File(cacheDir, "incoming-view").apply { mkdirs() }
+                    else Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_DOWNLOADS)
+                val name = "krylo-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT)
+                    .format(Date()) + ".txt"
+                val bytes = sharedText.toByteArray(Charsets.UTF_8)
+                val dest = SafeFileOps.writeStreamToUnique(
+                    bytes.inputStream(), dir, name, 10L * 1024 * 1024)
+                    ?: throw Exception("write failed")
+                runOnUiThread {
+                    if (preview) {
+                        openFile(dest, externalPreview = true)
+                    } else {
+                        notifyMediaAdded(listOf(dest.absolutePath))
+                        currentDir = dir; categoryFilter = null
+                        tab = "file"; buildBottomNav(); showFiles()
+                        toast("1 ${t("files_word")} → Download")
+                    }
+                }
+            } catch (e: Exception) { runOnUiThread { toast(t("share_fail")) } }
+        }
+    }
+
+    private fun installIncomingApk(uri: Uri, firstName: String) {
+        // Installazione sempre da cache privata: nessuna copia in
+        // Download e nessun "(1)" visibile, da VIEW come da SEND.
+        thread {
+            try {
+                val dir = File(cacheDir, "install").apply { mkdirs() }
+                val stream = try { contentResolver.openInputStream(uri) }
+                    catch (e: SecurityException) { null }
+                if (stream == null) throw Exception(t("incoming_unreadable"))
+                val dest = stream.use { input ->
+                    SafeFileOps.writeStreamToUnique(input, dir,
+                        firstName.ifEmpty { "app.apk" }, 8L * 1024 * 1024 * 1024)
+                } ?: throw Exception(t("incoming_too_big"))
+                runOnUiThread {
+                    val ln = dest.name.lowercase(Locale.ROOT)
+                    if (ln.endsWith(".apks") || ln.endsWith(".xapk") || ln.endsWith(".apkm"))
+                        installApks(dest) else installApkDirect(dest)
+                }
+            } catch (e: Exception) {
+                runOnUiThread { toast(t("install_failed") + ": " + (e.message ?: "")) }
+            }
+        }
+    }
+
+    private fun saveIncomingToDownload(uris: List<Uri>) {
+        thread {
+            val destDir = Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_DOWNLOADS)
+            val saved = mutableListOf<File>()
+            var failedTooBig = 0
+            var failedUnreadable = 0
+            var failedOther = 0
+            for (uri in uris) {
+                try {
+                    var name = "file"
+                    contentResolver.query(uri, null, null, null, null)?.use { c ->
+                        val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0 && c.moveToFirst()) name = c.getString(idx) ?: name
+                    }
+                    name = safeIncomingName(name)
+                    val probe = File(destDir, name)
+                    if (!isInsideDir(destDir, probe)) throw Exception("nome non sicuro")
+                    val stream = try { contentResolver.openInputStream(uri) }
+                        catch (e: SecurityException) { null }
+                        catch (e: java.io.FileNotFoundException) { null }
+                    if (stream == null) { failedUnreadable++; continue }
+                    val dest = stream.use { input ->
+                        SafeFileOps.writeStreamToUnique(input, destDir, name,
+                            32L * 1024 * 1024 * 1024)
+                    }
+                    if (dest != null) saved.add(dest) else failedTooBig++
+                } catch (e: SecurityException) { failedUnreadable++ }
+                catch (e: java.io.FileNotFoundException) { failedUnreadable++ }
+                catch (e: Exception) { failedOther++ }
+            }
+            val failed = failedTooBig + failedUnreadable + failedOther
+            val failMessage = when {
+                failedTooBig > 0 -> t("incoming_too_big")
+                failedUnreadable > 0 -> t("incoming_unreadable")
+                else -> t("incoming_failed")
+            }
+            runOnUiThread {
+                if (saved.isNotEmpty()) {
+                    currentDir = destDir; categoryFilter = null
+                    selected.clear(); selected.addAll(saved.map { it.absolutePath })
+                    tab = "file"; buildBottomNav(); showFiles()
+                    scrollView.post {
+                        rowViews[saved.first().absolutePath]?.first?.let { row ->
+                            if (animationsOn()) scrollView.smoothScrollTo(0, (row.parent as View).top)
+                            else scrollView.scrollTo(0, (row.parent as View).top)
+                        }
+                    }
+                    notifyMediaAdded(saved.map { it.absolutePath })
+                    toast("${saved.size} ${t("files_word")} → Download")
+                    if (failed > 0) toast(failMessage, true)
+                } else if (failed > 0) toast(failMessage, true)
+            }
+        }
+    }
+
+    // Decisione Stefano: Condividi verso Krylo non salva in automatico.
+    // Singolo: Salva in Download / Apri anteprima / Annulla.
+    // Multiplo: Salva tutti / Anteprima del primo / Annulla.
+    // APK: Installa (cache privata) / Salva / Annulla.
+    private fun showShareChoice(uris: List<Uri>, firstName: String, isApk: Boolean) {
+        val multiple = uris.size > 1
+        val items = mutableListOf<String>()
+        if (isApk) items.add(t("install"))
+        items.add(t(if (multiple) "share_save_all_download" else "share_save_download"))
+        if (!isApk) {
+            items.add(t(if (multiple) "share_preview_first" else "share_open_preview"))
+        }
+        items.add(t("cancel"))
+        val title = if (multiple) "${t("share_choice_title")} (${uris.size})"
+            else firstName
+        sheetMenu(title, items, rowMaxLines = 3) { pick ->
+            val label = items[pick]
+            when {
+                isApk && pick == 0 -> installIncomingApk(uris[0], firstName)
+                label == t("share_save_download") ||
+                    label == t("share_save_all_download") ->
+                    saveIncomingToDownload(uris)
+                label == t("share_open_preview") ||
+                    label == t("share_preview_first") ->
+                    handleViewIncoming(uris[0], firstName)
+                else -> { /* Annulla: nessuna copia, nessuna anteprima. */ }
+            }
+        }
+    }
+
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
         val uris = mutableListOf<Uri>()
@@ -2004,28 +2526,37 @@ class MainActivity : Activity() {
             Intent.ACTION_SEND_MULTIPLE -> @Suppress("DEPRECATION")
                 intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris.addAll(it) }
         }
+        // Alcune app condividono solo tramite ClipData: raccogli anche
+        // quegli URI, senza duplicare EXTRA_STREAM/data.
+        if (intent.action == Intent.ACTION_SEND ||
+            intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            try {
+                val clip = intent.clipData
+                if (clip != null) {
+                    for (i in 0 until clip.itemCount) {
+                        clip.getItemAt(i).uri?.let { if (it !in uris) uris.add(it) }
+                    }
+                }
+            } catch (e: Exception) { }
+        }
+        val blockedCount = uris.count { incomingUriBlocked(it) }
+        if (blockedCount > 0) {
+            uris.removeAll { incomingUriBlocked(it) }
+            toast(t("incoming_private_blocked"), true)
+            if (uris.isEmpty()) return
+        }
         if (uris.isEmpty()) {
-            // Testo condiviso: salvalo come .txt in Download (prima Krylo Manager
-            // compariva in Condividi per text/plain ma non faceva nulla).
+            // Testo condiviso: stessa scelta dei file, mai salvataggio
+            // automatico. Anteprima da cache privata temporanea.
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
             if (intent.action == Intent.ACTION_SEND && !sharedText.isNullOrBlank()) {
-                thread {
-                    try {
-                        val dir = Environment.getExternalStoragePublicDirectory(
-                            Environment.DIRECTORY_DOWNLOADS)
-                        val name = "krylo-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT)
-                            .format(Date()) + ".txt"
-                        val bytes = sharedText.toByteArray(Charsets.UTF_8)
-                        val dest = SafeFileOps.writeStreamToUnique(
-                            bytes.inputStream(), dir, name, 10L * 1024 * 1024)
-                            ?: throw Exception("write failed")
-                        runOnUiThread {
-                            notifyMediaAdded(listOf(dest.absolutePath))
-                            currentDir = dir; categoryFilter = null
-                            tab = "file"; buildBottomNav(); showFiles()
-                            toast("1 ${t("files_word")} → Download")
-                        }
-                    } catch (e: Exception) { runOnUiThread { toast(t("share_fail")) } }
+                sheetMenu(t("share_text_title"), listOf(
+                    t("share_save_download"), t("share_open_preview"), t("cancel")),
+                    rowMaxLines = 3) { pick ->
+                    when (pick) {
+                        0 -> saveSharedText(sharedText, preview = false)
+                        1 -> saveSharedText(sharedText, preview = true)
+                    }
                 }
             }
             return
@@ -2045,77 +2576,23 @@ class MainActivity : Activity() {
                 it.endsWith(".apk") || it.endsWith(".apks") ||
                 it.endsWith(".xapk") || it.endsWith(".apkm") } ||
             mimeIn == "application/vnd.android.package-archive" || intent.type == "application/vnd.android.package-archive") {
-            // Krylo Manager scelto nel selettore (o predefinito): installa DIRETTO via
-            // PackageInstaller. Prima rilanciava ACTION_VIEW, che poteva
-            // tornare a Krylo Manager in loop: era la causa del "non funziona mai".
-            thread {
-                try {
-                    val dir = File(cacheDir, "install").apply { mkdirs() }
-                    val dest = contentResolver.openInputStream(uris[0])?.use { input ->
-                        SafeFileOps.writeStreamToUnique(input, dir,
-                            firstName.ifEmpty { "app.apk" }, 8L * 1024 * 1024 * 1024)
-                    } ?: throw Exception(t("incoming_too_big"))
-                    runOnUiThread {
-                        val ln = dest.name.lowercase(Locale.ROOT)
-                        if (ln.endsWith(".apks") || ln.endsWith(".xapk") || ln.endsWith(".apkm"))
-                            installApks(dest) else installApkDirect(dest)
-                    }
-                } catch (e: Exception) { runOnUiThread { toast(t("install_failed") + ": " + (e.message ?: "")) } }
+            // VIEW: installa diretto da cache privata.
+            // SEND: scelta Installa / Salva in Download / Annulla.
+            if (intent.action == Intent.ACTION_VIEW) {
+                installIncomingApk(uris[0], firstName)
+            } else {
+                showShareChoice(uris, firstName, isApk = true)
             }
             return
         }
-        thread {
-            val destDir = Environment.getExternalStoragePublicDirectory(
-                Environment.DIRECTORY_DOWNLOADS)
-            val saved = mutableListOf<File>()
-            var failed = 0
-            for (uri in uris) {
-                try {
-                    var name = "file"
-                    contentResolver.query(uri, null, null, null, null)?.use { c ->
-                        val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                        if (idx >= 0 && c.moveToFirst()) name = c.getString(idx) ?: name
-                    }
-                    name = safeIncomingName(name)
-                    val probe = File(destDir, name)
-                    if (!isInsideDir(destDir, probe)) throw Exception("nome non sicuro")
-                    val dest = contentResolver.openInputStream(uri)?.use { input ->
-                        SafeFileOps.writeStreamToUnique(input, destDir, name,
-                            32L * 1024 * 1024 * 1024)
-                    }
-                    if (dest != null) saved.add(dest) else failed++
-                } catch (e: Exception) { failed++ }
-            }
-            runOnUiThread {
-                if (saved.isNotEmpty()) {
-                    currentDir = destDir; categoryFilter = null
-                    selected.clear(); selected.addAll(saved.map { it.absolutePath })
-                    tab = "file"; buildBottomNav(); showFiles()
-                    scrollView.post {
-                        rowViews[saved.first().absolutePath]?.first?.let { row ->
-                            if (animationsOn()) scrollView.smoothScrollTo(0, (row.parent as View).top) else scrollView.scrollTo(0, (row.parent as View).top)
-                        }
-                    }
-                    notifyMediaAdded(saved.map { it.absolutePath })
-                    toast("${saved.size} ${t("files_word")} → Download")
-                    // Apri con Krylo Manager = apri DAVVERO in Krylo Manager (immagine,
-                    // PDF, audio, testo, archivio), non solo salvare.
-                    // Condividi (SEND) resta salvataggio in Download.
-                    // Anti-loop octet-stream: apri dentro Krylo Manager solo
-                    // tipi gestiti internamente; per il resto resta
-                    // selezionato in Download (niente nuovo selettore
-                    // che rimanda a Krylo Manager all'infinito).
-                    val ext = saved.firstOrNull()?.extension?.lowercase(Locale.ROOT) ?: ""
-                    if (intent.action == Intent.ACTION_VIEW && saved.size == 1 &&
-                        (ext in videoExts || ext in setOf("pdf","mp3","wav","ogg","flac","m4a","aac","opus",
-                            "zip","rar","7z","tar","gz","tgz","xz","txt","log","md",
-                            "json","xml","csv","ini","sh","kt","java","py","html",
-                            "css","js","php","jpg","jpeg","png","webp","gif","bmp","heic")))
-                        openFile(saved[0], externalPreview = true)
-                    if (failed > 0) toast(t("incoming_too_big"), true)
-                } else if (failed > 0) toast(t("incoming_too_big"), true)
-            }
+        // Apri con (VIEW): originale o cache privata, MAI Download.
+        // Condividi chiede prima Salva oppure Apri anteprima.
+        if (intent.action == Intent.ACTION_VIEW) {
+            handleViewIncoming(uris[0], firstName)
+            return
         }
+        // Condividi: scelta esplicita, mai salvataggio automatico.
+        showShareChoice(uris, firstName, isApk = false)
     }
 
     @Deprecated("Deprecated in Java")
@@ -2608,16 +3085,14 @@ class MainActivity : Activity() {
         Build.VERSION.SDK_INT >= 23 -> checkSelfPermission(
             android.Manifest.permission.READ_EXTERNAL_STORAGE) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED &&
-            (Build.VERSION.SDK_INT >= 29 || checkSelfPermission(
+            checkSelfPermission(
                 android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED)
+                android.content.pm.PackageManager.PERMISSION_GRANTED
         else -> true
     }
     private fun requestAccess() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && Build.VERSION.SDK_INT >= 23) {
-            val perms = if (Build.VERSION.SDK_INT >= 29)
-                arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
-            else arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE,
+            val perms = arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE,
                 android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
             requestPermissions(perms, 43)
             return
@@ -4286,6 +4761,7 @@ class MainActivity : Activity() {
         }
         val cmd = "mkdir -p $dirQ && rm -rf $stagingQ $backupQ && " +
             "cp -r $srcQ $stagingQ && $verify && $commit"
+        if (overwrite) SafeFileOps.writeBackupMeta(backup, dest.name)
         val ok = try {
             execPrivileged(cmd, timeoutMs = 600_000)?.first == 0 && SafeFileOps.existsNoFollow(dest)
         } catch (e: Exception) { false }
@@ -4380,28 +4856,40 @@ class MainActivity : Activity() {
         if (!f.exists() || f.length() == 0L) { toast(t("install_failed") + ": " + t("empty_file_word")); return }
         toast(t("install_preparing"))
         thread {
+            val installer = packageManager.packageInstaller
+            var sessionId = -1
+            var session: android.content.pm.PackageInstaller.Session? = null
+            var committed = false
             try {
-                val installer = packageManager.packageInstaller
                 val info = packageManager.getPackageArchiveInfo(f.absolutePath, 0)
                     ?: throw Exception(t("invalid_apk"))
                 val params = android.content.pm.PackageInstaller.SessionParams(
                     android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL)
                 params.setAppPackageName(info.packageName)
                 params.setSize(f.length())
-                val sessionId = installer.createSession(params)
-                val session = installer.openSession(sessionId)
-                session.openWrite("base.apk", 0, f.length()).use { out ->
+                sessionId = installer.createSession(params)
+                session = installer.openSession(sessionId)
+                session!!.openWrite("base.apk", 0, f.length()).use { out ->
                     f.inputStream().use { it.copyTo(out) }
-                    session.fsync(out)
+                    session!!.fsync(out)
                 }
                 val intent = Intent(this, InstallResultReceiver::class.java).apply { action = InstallResultReceiver.ACTION_INSTALL_RESULT }
                 val pi = android.app.PendingIntent.getBroadcast(this, sessionId, intent,
                     android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE)
-                session.commit(pi.intentSender)
-                session.close()
+                session!!.commit(pi.intentSender)
+                committed = true
                 runOnUiThread { toast(t("install_confirm_system")) }
             } catch (e: Exception) {
+                // P1: sessione mai abbandonata in caso di errore restava
+                // appesa nel PackageInstaller fino a scadenza sistema.
+                if (!committed && sessionId >= 0) try {
+                    installer.abandonSession(sessionId)
+                } catch (_: Exception) { }
                 runOnUiThread { toast(t("install_failed") + ": " + (e.message ?: "")) }
+            } finally {
+                try { session?.close() } catch (_: Exception) { }
+                // Copia in cache/install: dopo commit (o errore) non serve.
+                deleteInstallCacheCopy(f)
             }
         }
     }
@@ -4470,7 +4958,7 @@ class MainActivity : Activity() {
                             if (cloned != null && produced != null) {
                                 val archive = packageManager.getPackageArchiveInfo(
                                     produced.absolutePath, 0)
-                                val certs = signingCertDigests(newPkg, produced.absolutePath)
+                                val certs = signerInfo(newPkg, produced.absolutePath)?.current
                                 if (archive?.packageName != newPkg || certs.isNullOrEmpty()) {
                                     SafeFileOps.deleteTree(produced)
                                     dest = null
@@ -4492,14 +4980,18 @@ class MainActivity : Activity() {
     }
     private fun installApks(f: File) {
         if (!canInstall()) { requestInstallPermission(f); return }
+        if (!f.exists() || f.length() == 0L) { toast(t("install_failed") + ": " + t("empty_file_word")); return }
         toast(t("preparing_apks"))
         thread {
+            val installer = packageManager.packageInstaller
+            var sessionId = -1
+            var session: android.content.pm.PackageInstaller.Session? = null
+            var committed = false
             try {
-                val installer = packageManager.packageInstaller
                 val params = android.content.pm.PackageInstaller.SessionParams(
                     android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-                val sessionId = installer.createSession(params)
-                val session = installer.openSession(sessionId)
+                sessionId = installer.createSession(params)
+                session = installer.openSession(sessionId)
                 var count = 0
                 java.util.zip.ZipFile(f).use { zip ->
                     val entries = zip.entries()
@@ -4507,23 +4999,34 @@ class MainActivity : Activity() {
                         val e = entries.nextElement()
                         if (!e.isDirectory && e.name.lowercase(Locale.ROOT).endsWith(".apk")) {
                             val name = e.name.substringAfterLast('/')
-                            session.openWrite(name, 0, e.size).use { out ->
+                            session!!.openWrite(name, 0, e.size).use { out ->
                                 zip.getInputStream(e).use { it.copyTo(out) }
-                                session.fsync(out)
+                                session!!.fsync(out)
                             }
                             count++
                         }
                     }
                 }
-                if (count == 0) { session.abandon(); runOnUiThread { toast(t("apks_no_apk")) }; return@thread }
+                if (count == 0) {
+                    try { installer.abandonSession(sessionId) } catch (_: Exception) { }
+                    committed = true // gia' abbandonata: niente doppio abandon
+                    runOnUiThread { toast(t("apks_no_apk")) }
+                    return@thread
+                }
                 val intent = Intent(this, InstallResultReceiver::class.java).apply { action = InstallResultReceiver.ACTION_INSTALL_RESULT }
                 val pi = android.app.PendingIntent.getBroadcast(this, sessionId, intent,
                     android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE)
-                session.commit(pi.intentSender)
-                session.close()
+                session!!.commit(pi.intentSender)
+                committed = true
                 runOnUiThread { toast("${t("install_started")} ($count ${t("parts_word")}): ${t("install_confirm_system")}") }
             } catch (e: Exception) {
+                if (!committed && sessionId >= 0) try {
+                    installer.abandonSession(sessionId)
+                } catch (_: Exception) { }
                 runOnUiThread { toast(t("apks_install_failed") + ": " + (e.message ?: "")) }
+            } finally {
+                try { session?.close() } catch (_: Exception) { }
+                deleteInstallCacheCopy(f)
             }
         }
     }
@@ -6921,11 +7424,15 @@ class MainActivity : Activity() {
         styleInput(input)
         dialog().setTitle(t("compress")).setView(input)
             .setPositiveButton("OK") { _, _ ->
-                val name = input.text.toString().trim().ifEmpty { "archivio.zip" }
+                val raw = input.text.toString().trim().ifEmpty { "archivio.zip" }
+                val name = safeIncomingName(raw, "archivio.zip")
                 compressZipNamed(files, if (name.endsWith(".zip", true)) name else "$name.zip")
             }.setNegativeButton(t("cancel"), null).show()
     }
-    private fun compressZipNamed(files: List<File>, zipName: String) {
+    private fun compressZipNamed(files: List<File>, zipNameRaw: String) {
+        // Nome sempre sanitizzato anche se chiamato da altre strade.
+        val zipName = safeIncomingName(zipNameRaw, "archivio.zip")
+            .let { if (it.endsWith(".zip", true)) it else "$it.zip" }
         val destDir = archiveDestDir(
             if (categoryFilter != null)
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
@@ -6933,53 +7440,143 @@ class MainActivity : Activity() {
         val selectionAtStart = selected.toSet()
         beginOperation()
         thread {
-            destDir.mkdirs()
-            var staging: File
-            do {
-                staging = File(destDir, ".krylo-zip-" + java.util.UUID.randomUUID() + ".part")
-            } while (SafeFileOps.existsNoFollow(staging))
-            var dest = File(destDir, zipName)
             var ok = false
+            var sourcesKept = false
+            var partialZip = false
+            var dest = File(destDir, zipName)
             try {
-            ok = try {
-                java.util.zip.ZipOutputStream(staging.outputStream().buffered(), zipCharset()).use { zip -> zip.setLevel(prefs.getInt("zip_level", 6))
-                    for (f in files) {
-                        if (f.isDirectory) {
-                            // Cartella: ricorsiva, percorsi relativi alla cartella stessa
-                            val basePath = f.parentFile?.absolutePath ?: f.absolutePath
-                            f.walkTopDown().forEach { child ->
-                                val rel = child.absolutePath.removePrefix(basePath).trimStart('/')
-                                if (child.isDirectory) {
-                                    zip.putNextEntry(java.util.zip.ZipEntry("$rel/"))
-                                    zip.closeEntry()
-                                } else {
-                                    zip.putNextEntry(java.util.zip.ZipEntry(rel))
-                                    child.inputStream().use { it.copyTo(zip) }
-                                    zip.closeEntry()
-                                }
+                destDir.mkdirs()
+                // P1 delete-after-ZIP: piano completo PRIMA di scrivere.
+                // walkTopDown() saltava in silenzio le sottocartelle
+                // illeggibili e verifyAll controlla solo il CRC di cio'
+                // che c'e' nello zip: con ROOT il rm successivo cancellava
+                // anche cio' che nello zip non era mai entrato. Ora ogni
+                // sorgente deve essere enumerabile e leggibile, le voci
+                // dello zip devono corrispondere al piano (nome+dimensione)
+                // e le sorgenti non devono essere cambiate: altrimenti
+                // lo zip si crea ma gli originali NON si cancellano.
+                data class PlanEntry(val rel: String, val file: File,
+                    val isDir: Boolean, val size: Long, val mtime: Long)
+                val plan = mutableListOf<PlanEntry>()
+                var planComplete = files.isNotEmpty()
+                val seenRel = mutableSetOf<String>()
+                fun addPlan(rel: String, file: File, isDir: Boolean) {
+                    if (!seenRel.add(rel)) { planComplete = false; return }
+                    plan.add(PlanEntry(rel, file, isDir,
+                        if (isDir) 0L else file.length(), file.lastModified()))
+                }
+                fun walkPlan(dir: File, relPrefix: String) {
+                    val children = dir.listFiles()
+                    if (children == null) { planComplete = false; return }
+                    for (child in children) {
+                        val rel = "$relPrefix/${child.name}"
+                        when {
+                            SafeFileOps.isSymlink(child) -> {
+                                // Symlink a file: se ne copia il contenuto;
+                                // symlink a cartella o rotto: non
+                                // enumerabile in modo sicuro, niente delete.
+                                if (child.isFile && child.canRead()) addPlan(rel, child, false)
+                                else planComplete = false
                             }
-                        } else {
-                            zip.putNextEntry(java.util.zip.ZipEntry(f.name))
-                            f.inputStream().use { it.copyTo(zip) }
-                            zip.closeEntry()
+                            child.isDirectory -> { addPlan(rel, child, true); walkPlan(child, rel) }
+                            child.isFile -> {
+                                if (child.canRead()) addPlan(rel, child, false)
+                                else planComplete = false
+                            }
+                            else -> planComplete = false // fifo/socket/device...
                         }
                     }
                 }
-                // Verifica CRC completa prima di commit e prima di
-                // eventuale delete-after-zip degli originali.
-                ArchiveZip.verifyAll(staging, zipCharset())
-                val committed = SafeFileOps.commitStagingToUnique(staging, destDir, zipName)
-                if (committed != null) dest = committed
-                committed != null
-            } catch (e: Exception) { false }
-            if (!ok) SafeFileOps.deleteTree(staging)
-            if (ok) notifyMediaAdded(listOf(dest.absolutePath))
-            if (ok && prefBool("delete_after_zip", false)) files.forEach { deleteForeverReal(it) }
-            } catch (e: Exception) { } finally { endOperation() }
+                for (f in files) {
+                    val fc = try { f.canonicalPath } catch (e: Exception) { f.absolutePath }
+                    if (fc in setOf("/", "/storage", "/storage/emulated/0", "/data",
+                            "/system", "/vendor", "/product") || f.name.isEmpty())
+                        planComplete = false
+                    when {
+                        SafeFileOps.isSymlink(f) ->
+                            if (f.isFile && f.canRead()) addPlan(f.name, f, false)
+                            else planComplete = false
+                        f.isDirectory -> { addPlan(f.name, f, true); walkPlan(f, f.name) }
+                        f.isFile ->
+                            if (f.canRead()) addPlan(f.name, f, false)
+                            else planComplete = false
+                        else -> planComplete = false
+                    }
+                }
+                // Zip dentro una sorgente: cancellarla cancellerebbe anche
+                // lo zip appena creato. In quel caso originali conservati.
+                val destCanon = try { destDir.canonicalPath } catch (e: Exception) { destDir.absolutePath }
+                val destInsideSource = files.any { f ->
+                    val fc = try { f.canonicalPath } catch (e: Exception) { f.absolutePath }
+                    destCanon == fc || destCanon.startsWith(fc + "/")
+                }
+                var staging: File
+                do {
+                    staging = File(destDir, ".krylo-zip-" + java.util.UUID.randomUUID() + ".part")
+                } while (SafeFileOps.existsNoFollow(staging))
+                var writtenComplete = planComplete
+                try {
+                    java.util.zip.ZipOutputStream(staging.outputStream().buffered(), zipCharset()).use { zip ->
+                        zip.setLevel(prefs.getInt("zip_level", 6))
+                        for (entry in plan) {
+                            if (entry.isDir) {
+                                zip.putNextEntry(java.util.zip.ZipEntry(entry.rel + "/"))
+                                zip.closeEntry()
+                            } else {
+                                zip.putNextEntry(java.util.zip.ZipEntry(entry.rel))
+                                val copied = entry.file.inputStream().use { it.copyTo(zip) }
+                                zip.closeEntry()
+                                // Sorgente cambiata durante la lettura:
+                                // lo zip resta, gli originali no-delete.
+                                if (copied != entry.size) writtenComplete = false
+                            }
+                        }
+                    }
+                    // Verifica CRC completa + completezza voci vs piano.
+                    ArchiveZip.verifyAll(staging, zipCharset())
+                    val zipEntries = ArchiveZip.list(staging, zipCharset())
+                        .filter { !it.isDirectory }
+                        .map { it.name to it.size }.sortedBy { it.first }
+                    val planFiles = plan.filter { !it.isDir }
+                        .map { it.rel to it.size }.sortedBy { it.first }
+                    if (zipEntries != planFiles) writtenComplete = false
+                    val committed = SafeFileOps.commitStagingToUnique(staging, destDir, zipName)
+                    if (committed != null) dest = committed
+                    ok = committed != null
+                } catch (e: Exception) {
+                    ok = false
+                }
+                if (!ok) SafeFileOps.deleteTree(staging)
+                if (ok) {
+                    partialZip = !writtenComplete
+                    notifyMediaAdded(listOf(dest.absolutePath))
+                }
+                if (ok && prefBool("delete_after_zip", false)) {
+                    // Riverifica sorgenti invariate dal piano (size+mtime
+                    // per file, esistenza per cartelle) prima di cancellare.
+                    val unchanged = writtenComplete && !destInsideSource &&
+                        plan.all { entry ->
+                            SafeFileOps.existsNoFollow(entry.file) &&
+                                entry.file.lastModified() == entry.mtime &&
+                                (entry.isDir || entry.file.length() == entry.size)
+                        }
+                    if (unchanged) files.forEach { deleteForeverReal(it) }
+                    else sourcesKept = true
+                }
+            } catch (e: Exception) {
+                ok = false
+            } finally {
+                endOperation()
+            }
             runOnUiThread {
                 selected.removeAll(selectionAtStart)
                 toast(if (ok && dest.exists() && dest.length() > 0)
-                        "${t("done")}: ${dest.name} (${fmt(dest.length())}) → ${destDir.absolutePath}"
+                        "${t("done")}: ${dest.name} (${fmt(dest.length())}) → ${destDir.absolutePath}" +
+                            when {
+                                sourcesKept -> "\n" + t("zip_sources_kept")
+                                partialZip -> "\n" + t("zip_partial")
+                                else -> ""
+                            }
                       else if (!hasAccess()) t("perm_needed")
                       else t("share_fail") + ": " + dest.absolutePath, long = true)
                 if (!hasAccess()) requestAccess()
@@ -7050,8 +7647,10 @@ class MainActivity : Activity() {
         beginOperation()
         thread {
             var count = 0
+            var skipped = 0
             var ok = false
             var tooBig = false
+            var tooMany = false
             var extractError: String? = null
             var conflicts: List<String> = emptyList()
             val parent = destDir.parentFile ?: Environment.getExternalStorageDirectory()
@@ -7071,13 +7670,20 @@ class MainActivity : Activity() {
                 val lowerName = zipFile.name.lowercase(Locale.ROOT)
                 if (lowerName.endsWith(".tar.gz") || lowerName.endsWith(".tgz") ||
                     lowerName.endsWith(".tar") || lowerName.endsWith(".gz")) {
-                    count = extractTarGz(zipFile, staging, budget, entries)
+                    val skippedTar = intArrayOf(0)
+                    count = extractTarGz(zipFile, staging, budget, entries, skippedTar)
+                    skipped = skippedTar[0]
                     ok = count >= 0
                 } else {
                     for (entry in ArchiveZip.list(zipFile, zipCharset())) {
-                        if (++entries[0] > 20000) throw Exception("extract_too_big")
+                        // Tetto estrazione ArchiveZip, con messaggio suo:
+                        // prima stesso limite ma diceva "troppo grande".
+                        if (++entries[0] > ArchiveZip.MAX_EXTRACT_ENTRIES)
+                            throw Exception("extract_too_many")
                         val out = File(staging, entry.name)
-                        if (!isInsideDir(staging, out)) continue
+                        // Voci fuori staging (path traversal): saltate ma
+                        // mai in silenzio, vengono conteggiate e dette.
+                        if (!isInsideDir(staging, out)) { skipped++; continue }
                         if (entry.isDirectory) out.mkdirs()
                         else {
                             // open(maxBytes) + lettura a EOF = CRC verificato.
@@ -7099,11 +7705,13 @@ class MainActivity : Activity() {
                     notifyMediaAdded(listOf(destDir.absolutePath))
                 }
             } catch (e: Exception) {
+                tooMany = e.message == "extract_too_many" ||
+                    (e.message?.contains("too_many_entries") == true)
                 tooBig = e.message == "extract_too_big" ||
                     (e.message?.startsWith("zip_entry_too_big") == true)
                 if (e.message?.startsWith("archive_conflict:") == true)
                     conflicts = listOf(e.message!!.removePrefix("archive_conflict:"))
-                extractError = if (tooBig || conflicts.isNotEmpty()) null
+                extractError = if (tooBig || tooMany || conflicts.isNotEmpty()) null
                     else archiveErrorText(e)
                 ok = false
             } finally {
@@ -7122,10 +7730,13 @@ class MainActivity : Activity() {
                             if (conflicts.size > 20) "\n…" else "")
                         .setPositiveButton("OK", null).show()
                 } else {
-                    toast(if (ok) "${t("done")}: $count ${t("files_word")} → ${displayFolderName(destDir)}"
+                    toast(if (ok) "${t("done")}: $count ${t("files_word")} → ${displayFolderName(destDir)}" +
+                            if (skipped > 0) "\n" + String.format(Locale.ROOT,
+                                t("extract_skipped_entries"), skipped) else ""
+                        else if (tooMany) t("extract_too_many_entries")
                         else if (tooBig) t("extract_too_big")
                         else (extractError ?: t("share_fail")),
-                        tooBig || extractError != null)
+                        tooBig || tooMany || extractError != null || skipped > 0)
                 }
                 refresh(true)
             }
@@ -7133,11 +7744,12 @@ class MainActivity : Activity() {
     }
 
     private fun extractTarGz(file: File, destDir: File, budget: LongArray,
-        entries: IntArray): Int {
+        entries: IntArray, skipped: IntArray = intArrayOf(0)): Int {
         val lower = file.name.lowercase(Locale.ROOT)
         val pipe = prefBool("pipe_targz", true)
         if (lower.endsWith(".gz") && !lower.endsWith(".tar.gz")) {
-            val out = File(destDir, file.name.removeSuffix(".gz").removeSuffix(".GZ"))
+            val base = file.name.dropLast(3).ifEmpty { "file" }
+            val out = File(destDir, base)
             if (!isInsideDir(destDir, out)) return -1
             java.util.zip.GZIPInputStream(file.inputStream().buffered()).use { input ->
                 copyLimited(input, out, budget)
@@ -7145,7 +7757,13 @@ class MainActivity : Activity() {
             return 1
         }
         if (!pipe && (lower.endsWith(".tar.gz") || lower.endsWith(".tgz"))) {
-            val out = File(destDir, file.nameWithoutExtension + ".tar")
+            // backup.tar.gz -> backup.tar (prima backup.tar.tar);
+            // backup.tgz -> backup.tar.
+            val base = when {
+                lower.endsWith(".tar.gz") -> file.name.dropLast(7)
+                else -> file.name.dropLast(4)
+            }.ifEmpty { "file" }
+            val out = File(destDir, "$base.tar")
             java.util.zip.GZIPInputStream(file.inputStream().buffered()).use { input ->
                 copyLimited(input, out, budget)
             }
@@ -7153,51 +7771,14 @@ class MainActivity : Activity() {
         }
         val raw: java.io.InputStream = if (lower.endsWith(".tar")) file.inputStream().buffered()
             else java.util.zip.GZIPInputStream(file.inputStream().buffered())
-        var count = 0
         raw.use { input ->
-            val header = ByteArray(512)
-            while (true) {
-                var read = 0
-                while (read < 512) { val n = input.read(header, read, 512 - read); if (n <= 0) break; read += n }
-                if (read < 512) break
-                if (header.all { it == 0.toByte() }) break
-                fun field(off: Int, len: Int) = String(header, off, len, Charsets.UTF_8).trim('\u0000', ' ')
-                var name = field(0, 100)
-                val prefix = field(345, 155)
-                if (prefix.isNotEmpty()) name = "$prefix/$name"
-                val size = field(124, 12).toLongOrNull(8) ?: -1L
-                if (size < 0) throw Exception("archive_invalid")
-                val type = header[156].toInt().toChar()
-                val out = File(destDir, name)
-                val safe = isInsideDir(destDir, out)
-                if (type == '5' || name.endsWith("/")) { if (safe) out.mkdirs() }
-                else if (type == '0' || type == '\u0000') {
-                    if (safe) {
-                        if (++entries[0] > 20000) throw Exception("extract_too_big")
-                        if (size > budget[0]) throw Exception("extract_too_big")
-                        out.parentFile?.mkdirs()
-                        if (SafeFileOps.existsNoFollow(out))
-                            throw Exception("archive_conflict:" + name)
-                        out.outputStream().use { output ->
-                            var remaining = size; val buf = ByteArray(65536)
-                            while (remaining > 0) {
-                                val n = input.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
-                                if (n <= 0) throw Exception("archive_invalid")
-                                budget[0] -= n
-                                if (budget[0] < 0) throw Exception("extract_too_big")
-                                output.write(buf, 0, n); remaining -= n
-                            }
-                            output.flush()
-                            try { output.channel.force(true) } catch (e: Exception) { }
-                        }
-                        count++
-                    } else skipFully(input, size)
-                } else skipFully(input, size)
-                val pad = (512 - (size % 512)) % 512
-                if (pad > 0) skipFully(input, pad)
-            }
+            val result = ArchiveTar.extract(input, destDir,
+                ArchiveZip.MAX_EXTRACT_ENTRIES, budget[0])
+            budget[0] -= result.bytes
+            entries[0] += result.files + result.dirs + result.skipped.size
+            skipped[0] += result.skipped.size
+            return result.files
         }
-        return count
     }
     private fun skipFully(input: java.io.InputStream, bytes: Long) {
         var remaining = bytes; val buf = ByteArray(65536)
@@ -7239,6 +7820,9 @@ class MainActivity : Activity() {
     private fun archiveErrorText(e: Exception): String = when {
         e is ArchiveZip.Unsupported && e.encrypted -> t("archive_encrypted")
         e is ArchiveZip.Unsupported -> t("archive_unsupported")
+        e.message == "archive_unsupported" -> t("archive_unsupported")
+        e.message?.contains("too_many_entries") == true -> t("extract_too_many_entries")
+        e.message?.startsWith("xz_memory_limit") == true -> t("archive_unsupported")
         else -> t("archive_invalid")
     }
     private fun viewZip(zipFile: File) {
@@ -7410,30 +7994,7 @@ class MainActivity : Activity() {
 
     private fun compressZip(files: List<File>) {
         if (files.isEmpty()) { toast(t("select_one")); return }
-        compressWithName(files); return
-        @Suppress("UNREACHABLE_CODE")
-        val destDir = if (categoryFilter != null)
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS) else currentDir
-        thread {
-            var dest = File(destDir, "archivio.zip"); var i = 1
-            while (dest.exists()) { dest = File(destDir, "archivio ($i).zip"); i++ }
-            val ok = try {
-                java.util.zip.ZipOutputStream(dest.outputStream().buffered(), zipCharset()).use { zip -> zip.setLevel(prefs.getInt("zip_level", 6))
-                    for (f in files) {
-                        zip.putNextEntry(java.util.zip.ZipEntry(f.name))
-                        f.inputStream().use { it.copyTo(zip) }
-                        zip.closeEntry()
-                    }
-                }
-                true
-            } catch (e: Exception) { false }
-            if (ok && prefBool("delete_after_zip", false)) files.forEach { deleteForeverReal(it) }
-            runOnUiThread {
-                selected.clear()
-                toast(if (ok) "${t("done")}: ${dest.name} (${fmt(dest.length())})" else t("share_fail"))
-                refresh(true)
-            }
-        }
+        compressWithName(files)
     }
     private fun extractZip(zipFile: File) {
         sheetMenu(t("extract") + " " + zipFile.name, listOf(
@@ -7447,32 +8008,6 @@ class MainActivity : Activity() {
                 1 -> zipFile.parentFile?.let { extractZipTo(zipFile, it) }
                 2 -> extractZipTo(zipFile, File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), archiveBaseName(zipFile)))
                 3 -> extractZipChoose(zipFile)
-            }
-        }
-        return
-        @Suppress("UNREACHABLE_CODE")
-        val destDir = File(zipFile.parentFile, zipFile.nameWithoutExtension)
-        thread {
-            var count = 0
-            val ok = try {
-                destDir.mkdirs()
-                java.util.zip.ZipInputStream(zipFile.inputStream().buffered(), zipCharset()).use { zip ->
-                    var entry = zip.nextEntry
-                    while (entry != null) {
-                        val out = File(destDir, entry.name)
-                        if (isInsideDir(destDir, out)) {
-                            if (entry.isDirectory) out.mkdirs()
-                            else { out.parentFile?.mkdirs(); out.outputStream().use { zip.copyTo(it) }; count++ }
-                        }
-                        zip.closeEntry(); entry = zip.nextEntry
-                    }
-                }
-                true
-            } catch (e: Exception) { false }
-            runOnUiThread {
-                selected.clear()
-                toast(if (ok) "${t("done")}: $count ${t("files_word")} → ${displayFolderName(destDir)}" else t("share_fail"))
-                refresh(true)
             }
         }
     }
@@ -7957,7 +8492,17 @@ class MainActivity : Activity() {
      * - soglie Pulizia invariate dalla scansione.
      * Chiamare da thread (hash su file grandi).
      */
-    private fun revalidateCleanItem(item: Found): Boolean {
+    private fun revalidateCleanItem(item: Found,
+        hashCache: MutableMap<String, String?>? = null): Boolean {
+        // Cache hash per batch: lo stesso keeper viene riverificato per
+        // ogni duplicato selezionato; chiave path+size+mtime, cosi' un
+        // file cambiato nel frattempo non riusa l'hash vecchio.
+        fun hashOf(file: File): String? {
+            if (hashCache == null) return DuplicateFinder.fullHashStable(file)
+            val key = file.absolutePath + "|" + file.length() + "|" + file.lastModified()
+            return if (hashCache.containsKey(key)) hashCache[key]
+                else DuplicateFinder.fullHashStable(file).also { hashCache[key] = it }
+        }
         return try {
             if (lastScanBigMb != -1 &&
                 (lastScanBigMb != bigFileMb || lastScanOldDays != oldDays)) return false
@@ -7972,8 +8517,8 @@ class MainActivity : Activity() {
                 if (keeper.length() != item.keeperSize ||
                     keeper.lastModified() != item.keeperMtime) return false
                 val expected = item.duplicateHash ?: return false
-                if (DuplicateFinder.fullHashStable(f) != expected) return false
-                if (DuplicateFinder.fullHashStable(keeper) != expected) return false
+                if (hashOf(f) != expected) return false
+                if (hashOf(keeper) != expected) return false
             }
             true
         } catch (e: Exception) { false }
@@ -8120,11 +8665,12 @@ class MainActivity : Activity() {
                     var stale = 0
                     withFileOperationLock {
                     try {
+                        val hashCache = mutableMapOf<String, String?>()
                         for (item in sel) {
                             // Riverifica immediatamente prima: se il file
                             // (o il keeper) è cambiato dopo l'analisi, non
                             // si cestina sulla base di dati vecchi.
-                            if (!revalidateCleanItem(item)) { stale++; continue }
+                            if (!revalidateCleanItem(item, hashCache)) { stale++; continue }
                             if (moveToTrash(item.file)) moved++ else stale++
                         }
                     } finally { endOperation() }
@@ -8611,7 +9157,8 @@ class MainActivity : Activity() {
      * altrimenti è di un altro canale (beta debug vs stable release) e
      * Android lo rifiuterebbe dopo il download.
      */
-    private fun signingCertDigests(packageName: String, archivePath: String?): Set<String>? {
+    private fun signerInfo(packageName: String, archivePath: String?):
+            UpdateLogic.SignerInfo? {
         return try {
             val flags = if (Build.VERSION.SDK_INT >= 28)
                 android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
@@ -8620,20 +9167,33 @@ class MainActivity : Activity() {
                 packageManager.getPackageArchiveInfo(archivePath, flags)
             else packageManager.getPackageInfo(packageName, flags))
                 ?: return null
-            val certs: List<ByteArray> = if (Build.VERSION.SDK_INT >= 28) {
-                val signing = info.signingInfo ?: return null
-                val signers = if (signing.hasMultipleSigners())
-                    signing.apkContentsSigners else signing.signingCertificateHistory
-                signers?.map { it.toByteArray() } ?: return null
-            } else {
-                @Suppress("DEPRECATION")
-                info.signatures?.map { it.toByteArray() } ?: return null
-            }
-            if (certs.isEmpty()) return null
-            certs.map { bytes ->
+            fun digest(bytes: ByteArray): String =
                 java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
                     .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-            }.toSet()
+            if (Build.VERSION.SDK_INT >= 28) {
+                val signing = info.signingInfo ?: return null
+                if (signing.hasMultipleSigners()) {
+                    val current = signing.apkContentsSigners
+                        ?.map { digest(it.toByteArray()) }?.toSet().orEmpty()
+                    if (current.isEmpty()) null
+                    else UpdateLogic.SignerInfo(current, multipleSigners = true)
+                } else {
+                    // History ordinata originale -> corrente e verificata
+                    // dal sistema: consente rotazione valida senza aprire
+                    // al canale con firma diversa.
+                    val history = signing.signingCertificateHistory
+                        ?.map { digest(it.toByteArray()) }.orEmpty()
+                    if (history.isEmpty()) null
+                    else UpdateLogic.SignerInfo(setOf(history.last()), history)
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val current = info.signatures
+                    ?.map { digest(it.toByteArray()) }?.toSet().orEmpty()
+                if (current.isEmpty()) null
+                else UpdateLogic.SignerInfo(current,
+                    multipleSigners = current.size > 1)
+            }
         } catch (e: Exception) { null }
     }
     private fun kryloVersionLabel() =
@@ -8866,7 +9426,13 @@ class MainActivity : Activity() {
             val gone = try { if (f.exists()) f.delete(); !f.exists() } catch (e: Exception) { !f.exists() }
             if (gone) {
                 prefs.edit().remove("pending_update_apk").remove("pending_update_code").apply()
-                runOnUiThread { notifyMediaRemoved(listOf(path)); toast(t("upd_apk_deleted")) }
+                runOnUiThread {
+                    // Vecchie versioni salvavano in Download: pulisci anche
+                    // la riga MediaStore. In cache privata non serve.
+                    if (!path.startsWith(cacheDir.absolutePath))
+                        notifyMediaRemoved(listOf(path))
+                    toast(t("upd_apk_deleted"))
+                }
             }
         }
     }
@@ -8899,8 +9465,17 @@ class MainActivity : Activity() {
             var failure: String? = null
             var dest: File? = null
             try {
-                val dir = Environment.getExternalStoragePublicDirectory(
-                    Environment.DIRECTORY_DOWNLOADS).apply { mkdirs() }
+                // TOCTOU: prima download/verifica in Download pubblico,
+                // dove un'altra app con accesso storage poteva scambiare
+                // il .part verificato o l'APK finale prima che
+                // l'installer lo leggesse. Ora tutto in cache privata;
+                // l'installer scelto riceve l'URI con grant di lettura.
+                val dir = File(cacheDir, "update").apply { mkdirs() }
+                val cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000
+                dir.listFiles()?.forEach { old ->
+                    if (old.lastModified() in 1 until cutoff)
+                        SafeFileOps.deleteTree(old)
+                }
                 val safeName = safeIncomingName(cand.asset.name, "Krylo-Manager-update.apk")
                     .let { if (it.lowercase(Locale.ROOT).endsWith(".apk")) it else "$it.apk" }
                 dest = File(dir, safeName)
@@ -8955,14 +9530,19 @@ class MainActivity : Activity() {
                     archiveCode <= installedVersionCode())
                     throw Exception("PKG")
                 // P0: stessa firma dell'installata, o niente installazione.
-                val installedCerts = signingCertDigests(packageName, null)
-                val archiveCerts = signingCertDigests(packageName, part.absolutePath)
-                if (installedCerts == null || archiveCerts == null ||
-                    installedCerts != archiveCerts)
+                val installedSigner = signerInfo(packageName, null)
+                val archiveSigner = signerInfo(packageName, part.absolutePath)
+                if (!UpdateLogic.signatureCompatible(installedSigner, archiveSigner))
                     throw Exception("SIGNATURE")
-                // Commit senza finestra "destinazione cancellata": staging
-                // .part già verificato, swap con backup/rollback.
-                if (!SafeFileOps.moveReplacing(part, dest))
+                // Commit nella stessa cartella privata: rename atomico
+                // con sostituzione, niente copia+hash dell'APK intero.
+                val renamed = try {
+                    java.nio.file.Files.move(part.toPath(), dest.toPath(),
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                    true
+                } catch (e: Exception) { false }
+                if (!renamed && !SafeFileOps.moveReplacing(part, dest))
                     throw Exception("PKG")
             } catch (e: InterruptedException) {
                 failure = "CANCELLED"
@@ -9000,6 +9580,8 @@ class MainActivity : Activity() {
                     return@runOnUiThread
                 }
                 if (finalDest == null || !finalDest.exists()) return@runOnUiThread
+                // Niente notifyMediaAdded: l'APK sta in cache privata,
+                // non in Download (vedi TOCTOU sopra).
                 invalidateCache()
                 prefs.edit().putString("pending_update_apk", finalDest.absolutePath)
                     .putLong("pending_update_code", cand.remoteCode?.toLong()
@@ -9351,8 +9933,9 @@ class MainActivity : Activity() {
             "it.spaziolibero.plugin.audioextractor",
             "it.spaziolibero.plugin.folderbackup",
             "it.spaziolibero.plugin.documentscanner") &&
-            signingCertDigests(pkg, null) ==
-                setOf("03afe19d62df543d47480cd4dfe379857f689284ff9c91d89e15b6a05e024d2a")
+            UpdateLogic.signerMatchesExpected(
+                "03afe19d62df543d47480cd4dfe379857f689284ff9c91d89e15b6a05e024d2a",
+                signerInfo(pkg, null))
     private fun kryloPlugins(): List<KryloPlugin> {
         // BUG 1.6.12: il plugin dichiarava <data image/*> nel filtro
         // PLUGIN, ma la query non aveva tipo: Android non lo faceva
@@ -9494,14 +10077,25 @@ class MainActivity : Activity() {
             } else downloadOfficialPlugin(op)
         }
     }
+    @Volatile private var pluginDownloading = false
     private fun downloadOfficialPlugin(op: OfficialPlugin) {
+        if (pluginDownloading) { toast(t("plugin_downloading"), true); return }
+        pluginDownloading = true
         toast(t("plugin_downloading"), true)
         thread {
             var dest: File? = null
             var ok = false
             try {
-                val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                dir.mkdirs()
+                // TOCTOU come per l'update: download e verifica SHA/firma
+                // in cache privata, non in Download pubblico dove il file
+                // verificato poteva essere scambiato prima dell'installer.
+                val dir = File(cacheDir, "plugins").apply { mkdirs() }
+                val cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000
+                dir.listFiles()?.forEach { old ->
+                    if (old.lastModified() in 1 until cutoff)
+                        SafeFileOps.deleteTree(old)
+                }
+                SafeFileOps.deleteTree(File(dir, op.apkName))
                 val conn = httpsGet(op.url, null)
                 if (conn.responseCode !in 200..299) throw Exception("HTTP " + conn.responseCode)
                 if (conn.contentLengthLong > 100L * 1024 * 1024)
@@ -9520,15 +10114,16 @@ class MainActivity : Activity() {
                 ok = sha.equals(op.sha256, ignoreCase = true) &&
                     info != null && info.packageName == op.pkg &&
                     archiveCode == op.versionCode &&
-                    signingCertDigests(op.pkg, dest.absolutePath) ==
-                        setOf("03afe19d62df543d47480cd4dfe379857f689284ff9c91d89e15b6a05e024d2a")
+                    UpdateLogic.signerMatchesExpected(
+                        "03afe19d62df543d47480cd4dfe379857f689284ff9c91d89e15b6a05e024d2a",
+                        signerInfo(op.pkg, dest.absolutePath))
                 if (!ok) dest.delete()
             } catch (e: Exception) { ok = false }
             runOnUiThread {
+                pluginDownloading = false
                 val f = dest
                 when {
                     ok && f != null && f.exists() -> {
-                        notifyMediaAdded(listOf(f.absolutePath))
                         // Scelta installatore all'utente, mai forzata.
                         try {
                             val view = Intent(Intent.ACTION_VIEW).apply {
