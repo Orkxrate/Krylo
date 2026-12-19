@@ -117,6 +117,13 @@ object DuplicateFinder {
         } catch (e: Exception) { null }
     }
 
+    /**
+     * Hash completo con controllo stabilità (size/mtime invariati durante
+     * la lettura). Usato da Pulizia per riverificare duplicato+keeper
+     * subito prima del cestino (P0 risultati stantii).
+     */
+    fun fullHashStable(f: File): String? = fullHash(f)
+
     private fun fullHash(f: File): String? {
         val size = f.length(); val mtime = f.lastModified()
         return try {

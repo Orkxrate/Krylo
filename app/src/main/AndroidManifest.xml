@@ -5,6 +5,8 @@
 
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -138,6 +140,16 @@
             android:authorities="it.spaziolibero.app.pluginsettings"
             android:enabled="true"
             android:exported="true" />
+        <!-- Callback PackageInstaller: mai esportato. MainActivity è
+             esportata per Apri con/Condividi e non deve accettare
+             INSTALL_RESULT/intent annidati da altre app (P0 audit). -->
+        <receiver
+            android:name=".InstallResultReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="it.spaziolibero.INSTALL_RESULT" />
+            </intent-filter>
+        </receiver>
         <provider
             android:name=".FileShareProvider"
             android:authorities="it.spaziolibero.app.fileprovider"

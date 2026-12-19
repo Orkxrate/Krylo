@@ -16,13 +16,13 @@ Official Krylo Manager plugin (Step 6): document scanner.
   cropping.
 - No permissions, no internet.
 - Coherent Krylo Manager Monet UI (header, rounded cards, pills),
-  following the theme, language and background chosen in Krylo Manager,
+  following the theme, language, background and animation setting chosen in Krylo Manager,
   including already-open plugin screens, non-immersive window with correct system
   insets (header never overlaps the status bar).
 
-Package: `it.spaziolibero.plugin.documentscanner` · Version 1.0.2
+Package: `it.spaziolibero.plugin.documentscanner` · Version 1.0.3
 Source: `app/src/main/java/it/spaziolibero/plugin/documentscanner/MainActivity.kt`
-APK: `Krylo-Document-Scanner-1.0.2.apk`
+APK: `Krylo-Document-Scanner-1.0.3.apk`
 SHA-256: `9dc4bca710930caed35874dd9d2267f284e3871d643f1aba811605f8ec926a0b`
 
 Support: app.krylo@gmail.com

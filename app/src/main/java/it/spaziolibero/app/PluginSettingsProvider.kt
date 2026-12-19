@@ -7,6 +7,7 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.os.Binder
+import java.security.MessageDigest
 import java.util.Locale
 
 /**
@@ -27,8 +28,26 @@ class PluginSettingsProvider : ContentProvider() {
         val packages = try {
             ctx.packageManager.getPackagesForUid(uid)?.toSet() ?: emptySet()
         } catch (e: Exception) { emptySet() }
-        return packages.any { it in OFFICIAL_PLUGINS }
+        return packages.any { it in OFFICIAL_PLUGINS && officialSignature(ctx, it) }
     }
+
+    private fun officialSignature(ctx: Context, pkg: String): Boolean = try {
+        val flags = if (android.os.Build.VERSION.SDK_INT >= 28)
+            android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+        else @Suppress("DEPRECATION") android.content.pm.PackageManager.GET_SIGNATURES
+        val info = ctx.packageManager.getPackageInfo(pkg, flags)
+        val certs: List<ByteArray> = if (android.os.Build.VERSION.SDK_INT >= 28) {
+            val signing = info.signingInfo ?: return false
+            val signers = if (signing.hasMultipleSigners())
+                signing.apkContentsSigners else signing.signingCertificateHistory
+            signers?.map { it.toByteArray() } ?: return false
+        } else {
+            @Suppress("DEPRECATION")
+            info.signatures?.map { it.toByteArray() } ?: return false
+        }
+        certs.size == 1 && MessageDigest.getInstance("SHA-256").digest(certs[0])
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) } == OFFICIAL_CERT_SHA256
+    } catch (e: Exception) { false }
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
                        selectionArgs: Array<out String>?, sortOrder: String?): Cursor? {
@@ -48,15 +67,21 @@ class PluginSettingsProvider : ContentProvider() {
         val language = if (languageMode == "sistema") {
             Locale.getDefault().language.takeIf { it in SUPPORTED } ?: "en"
         } else languageMode.takeIf { it in SUPPORTED } ?: "en"
+        val fontScale = when (prefs.getString("font_size", "normale")) {
+            "piccola" -> 0.9f; "grande" -> 1.15f; else -> 1f
+        }
         return MatrixCursor(arrayOf(
-            "theme_mode", "theme_dark", "bg_color", "language_mode", "language"
+            "theme_mode", "theme_dark", "bg_color", "language_mode", "language",
+            "animations", "font_scale"
         )).apply {
             addRow(arrayOf<Any>(
                 themeMode,
                 if (dark) 1 else 0,
                 prefs.getString("bg_color", "predefinito") ?: "predefinito",
                 languageMode,
-                language
+                language,
+                if (prefs.getBoolean("animations", true)) 1 else 0,
+                fontScale
             ))
         }
     }
@@ -69,6 +94,8 @@ class PluginSettingsProvider : ContentProvider() {
 
     companion object {
         private val SUPPORTED = setOf("it", "en", "es", "fr", "de", "pt")
+        private const val OFFICIAL_CERT_SHA256 =
+            "03afe19d62df543d47480cd4dfe379857f689284ff9c91d89e15b6a05e024d2a"
         private val OFFICIAL_PLUGINS = setOf(
             "it.spaziolibero.plugin.imageconverter",
             "it.spaziolibero.plugin.texteditor",

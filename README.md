@@ -1,6 +1,6 @@
 # Krylo Manager
 
-Honest file manager and cleaner for Android. No ads, no tracking. In the public beta, internet permission is used only for GitHub update checks (can be turned off in Settings); canary builds are internal and never published.
+Honest file manager and cleaner for Android. No ads, no tracking. In the public beta, internet permission is used for GitHub update checks and official plugin downloads you explicitly tap (can be turned off in Settings); canary builds are internal and never published.
 
 ## Features
 - Categories with real counts, fast search, multi-select
@@ -16,9 +16,9 @@ Honest file manager and cleaner for Android. No ads, no tracking. In the public 
 
 ## Plugins
 Optional official plugins are separate APKs, downloadable from the
-[plugins-v1.0.0 release](https://github.com/Orkxrate/Krylo/releases/tag/plugins-v1.0.0)
+[plugins-v1.1.0 release](https://github.com/Orkxrate/Krylo/releases/tag/plugins-v1.1.0)
 and listed in [`plugins/`](plugins/README.md) with a machine-readable
-[`plugins/catalog.json`](plugins/catalog.json). Plugins: Krylo Image Converter, Krylo Text Editor, Krylo Batch Rename, Krylo Audio Extractor, Krylo Folder Backup and Krylo Document Scanner (all no permissions, no internet), with the same Monet UI, header, cards and pills as Krylo Manager, following the theme, language and background chosen in Krylo, in a non-immersive window with correct system insets. The in-app catalog compares installed plugin versions and offers updates.
+[`plugins/catalog.json`](plugins/catalog.json). Plugins: Krylo Image Converter, Krylo Text Editor, Krylo Batch Rename, Krylo Audio Extractor, Krylo Folder Backup and Krylo Document Scanner (all no permissions, no internet), with the same Monet UI, header, cards and pills as Krylo Manager, following the theme, language, background and animation setting chosen in Krylo, in a non-immersive window with correct system insets. The in-app catalog compares installed plugin versions and offers updates.
 
 ## Channels
 - **Beta**: public pre-releases on GitHub with automatic update checks

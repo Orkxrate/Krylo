@@ -129,14 +129,14 @@ class MainActivity : Activity() {
     private var restoreScroll = false
     private var currentDir: File = Environment.getExternalStorageDirectory()
     private val navBackStack = mutableListOf<String>()
-    private val rootListCache = mutableMapOf<String, List<File>>()
+    private val rootListCache = java.util.concurrent.ConcurrentHashMap<String, List<File>>()
     private val rootListPending = mutableSetOf<String>()
     // Conteggi cartelle privilegiate (1.6.6): prima fileRow/fileCell
     // usavano solo listFiles() normale -> null in root mode -> "0
     // elementi" anche con file dentro (aprendola si vedevano, perche'
     // listChildren ha il fallback root). Ora conteggio vero via
     // backend privilegiato in batch, "…" mentre arriva, mai 0 finto.
-    private val folderCountCache = mutableMapOf<String, Int>()
+    private val folderCountCache = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private val folderCountPending = mutableSetOf<String>()
     private val folderCountLabels = mutableMapOf<String, MutableList<Pair<TextView, String>>>()
     private val folderCountQueue = mutableListOf<File>()
@@ -151,7 +151,9 @@ class MainActivity : Activity() {
     private var pendingRingtoneAwaiting = false
     private var categoryFilter: Pair<String, Set<String>>? = null
     // Cache categorie: niente walkFiles completo a ogni refresh/operazione
-    private val categoryCache = mutableMapOf<String, List<File>>()
+    private val categoryCache = java.util.concurrent.ConcurrentHashMap<String, List<File>>()
+    @Volatile private var cacheGeneration = 0L
+    private val fileOperationLock = java.util.concurrent.locks.ReentrantLock()
     private var statsCache: Map<String, Pair<Int, Long>>? = null
     private var recentCache: List<File>? = null
     private var recentCacheAt = 0L
@@ -168,6 +170,7 @@ class MainActivity : Activity() {
     private var homeRecentShown: List<String> = emptyList()
     private lateinit var pullIndicator: TextView
     private fun invalidateCache() {
+        cacheGeneration++
         categoryCache.clear(); statsStale = true; invalidateRecent()
         rootListCache.clear(); folderCountCache.clear()
     }
@@ -184,7 +187,10 @@ class MainActivity : Activity() {
     // percorso, (2) chiede la scansione del vecchio percorso (il sistema
     // vede che non esiste piu' e ripulisce), (3) invalida le cache Krylo.
     private fun notifyMediaRemoved(paths: Collection<String>) {
-        val clean = paths.filter { it.isNotBlank() }.distinct()
+        if (Environment.getExternalStorageState() != Environment.MEDIA_MOUNTED) return
+        // Mai cancellare la riga di un file che esiste ancora: un
+        // completamento vecchio non deve far sparire un file nuovo.
+        val clean = paths.filter { it.isNotBlank() && !File(it).exists() }.distinct()
         if (clean.isEmpty()) return
         for (path in clean) {
             try {
@@ -201,7 +207,16 @@ class MainActivity : Activity() {
         invalidateCache()
     }
     private fun notifyMediaAdded(paths: Collection<String>) {
-        val clean = paths.filter { it.isNotBlank() && File(it).isFile }.distinct()
+        if (Environment.getExternalStorageState() != Environment.MEDIA_MOUNTED) return
+        val clean = paths.flatMap { path ->
+            val f = File(path)
+            when {
+                f.isFile -> listOf(f.absolutePath)
+                f.isDirectory -> f.walkTopDown().filter { it.isFile }
+                    .map { it.absolutePath }.toList()
+                else -> emptyList()
+            }
+        }.distinct()
         if (clean.isEmpty()) return
         try {
             android.media.MediaScannerConnection.scanFile(
@@ -228,7 +243,9 @@ class MainActivity : Activity() {
         if (prefs.getBoolean("mediastore_cleanup_162", false)) return
         thread {
             try {
+                if (!hasAccess() || Environment.getExternalStorageState() != Environment.MEDIA_MOUNTED) return@thread
                 val rootPath = Environment.getExternalStorageDirectory().absolutePath
+                var totalRows = 0
                 val stale = mutableListOf<String>()
                 contentResolver.query(
                     android.provider.MediaStore.Files.getContentUri("external"),
@@ -236,14 +253,18 @@ class MainActivity : Activity() {
                     null, null, null)?.use { c ->
                     val iData = c.getColumnIndex(android.provider.MediaStore.MediaColumns.DATA)
                     while (c.moveToNext()) {
+                        totalRows++
                         val path = if (iData >= 0) c.getString(iData) else null
-                        if (path.isNullOrBlank() || !path.startsWith(rootPath)) continue
+                        if (path.isNullOrBlank() || !(path == rootPath || path.startsWith(rootPath + "/"))) continue
                         val inTrash = path.contains("/.KryloManagerTrash/") ||
                             path.contains("/.KryloTrash/") ||
                             path.contains("/.SpazioLiberoTrash/")
                         if (inTrash || !File(path).exists()) stale.add(path)
                     }
                 }
+                // Se quasi tutto sembra sparito, volume/accesso non sono
+                // pronti: non svuotare l'indice e riprova in futuro.
+                if (totalRows > 20 && stale.size > totalRows / 2) return@thread
                 if (stale.isNotEmpty()) notifyMediaRemoved(stale)
                 prefs.edit().putBoolean("mediastore_cleanup_162", true).apply()
             } catch (e: Exception) {
@@ -254,14 +275,24 @@ class MainActivity : Activity() {
     // Eliminazione definitiva verificata: ricorsiva anche per cartelle,
     // fallback root solo se il toggle root e' attivo, successo solo se
     // il percorso non esiste piu' sul disco. MediaStore ripulito sempre.
+    private fun isProtectedPrivilegedPath(path: String): Boolean =
+        path.contains("/Android/data/") || path.contains("/Android/obb/") ||
+            path.endsWith("/Android/data") || path.endsWith("/Android/obb") ||
+            (path.startsWith("/data/") && !path.startsWith("/data/media/")) ||
+            path.startsWith("/system/") || path.startsWith("/sys/") ||
+            path.startsWith("/vendor/") || path.startsWith("/product/")
+    private fun privilegedAllowedFor(path: String): Boolean =
+        prefBool("root_ops", false) &&
+            (!isProtectedPrivilegedPath(path) || prefBool("root_data", false))
     private fun deleteForeverReal(f: File): Boolean {
         val paths = collectPaths(f)
         var gone = try {
             if (f.isDirectory) f.deleteRecursively() else f.delete()
             !f.exists()
         } catch (e: Exception) { !f.exists() }
-        if (!gone && prefBool("root_ops", false)) {
-            gone = execPrivileged("rm -rf " + shellQuote(f.absolutePath))?.first == 0 && !f.exists()
+        if (!gone && privilegedAllowedFor(f.absolutePath) &&
+            f.absolutePath !in setOf("/", "/storage", "/storage/emulated/0", "/data", "/system")) {
+            gone = execPrivileged("rm -rf " + shellQuote(f.absolutePath), timeoutMs = 120_000)?.first == 0 && !f.exists()
         }
         if (gone) notifyMediaRemoved(paths)
         return gone
@@ -325,13 +356,31 @@ class MainActivity : Activity() {
         return Color.parseColor(if (dark) pair.second else pair.first)
     }
 
-    data class Found(val file: File, val reason: String, val flagged: Boolean = false, val duplicate: Boolean = false)
+    data class Found(
+        val file: File,
+        val reason: String,
+        val flagged: Boolean = false,
+        val duplicate: Boolean = false,
+        // Snapshot P0: Pulizia non deve cestinare sulla base di una
+        // scansione stantia. Size/mtime (e keeper/hash per i duplicati)
+        // vengono riverificati subito prima dello spostamento.
+        val scanSize: Long = -1L,
+        val scanMtime: Long = -1L,
+        val keeperPath: String? = null,
+        val keeperSize: Long = -1L,
+        val keeperMtime: Long = -1L,
+        val duplicateHash: String? = null,
+        val keeper: Boolean = false
+    )
     private val checks = mutableListOf<Pair<android.widget.TextView, Found>>()
     // Selezione Pulizia per percorso: resta valida anche con le righe paginate
     private val cleanSelectedPaths = mutableSetOf<String>()
     // Lista attualmente mostrata: il visualizzatore scorre tra le sue immagini
     private var displayedFiles: List<File> = emptyList()
     private var lastScan: List<Found>? = null
+    private var lastScanAt: Long = 0L
+    private var lastScanBigMb: Int = -1
+    private var lastScanOldDays: Int = -1
     private var scanTruncated = false
     private var cleanGroup: String? = null
     // Pulizia paginata: carica i blocchi fino alla riga da mostrare
@@ -340,6 +389,10 @@ class MainActivity : Activity() {
     private val operationInProgress: Boolean
         get() = synchronized(this) { operationCount > 0 }
     private fun beginOperation() { synchronized(this) { operationCount++ } }
+    private inline fun <T> withFileOperationLock(block: () -> T): T {
+        fileOperationLock.lock()
+        try { return block() } finally { fileOperationLock.unlock() }
+    }
     @Volatile private var inForeground = true
     private fun endOperation() {
         val finished = synchronized(this) {
@@ -397,6 +450,9 @@ class MainActivity : Activity() {
     private fun appLocale(): Locale = Locale(langCode())
     private fun t(key: String): String {
         val lang = langCode()
+        STRINGS40[lang]?.get(key)?.let { return it }
+        (STRINGS39[lang]?.get(key) ?: STRINGS39["en"]?.get(key))?.let { return it }
+        if (STABLE_CHANNEL) (STRINGS38[lang]?.get(key) ?: STRINGS38["en"]?.get(key))?.let { return it }
         (STRINGS37[lang]?.get(key) ?: STRINGS37["en"]?.get(key))?.let { return it }
         (STRINGS36[lang]?.get(key) ?: STRINGS36["en"]?.get(key))?.let { return it }
         (STRINGS35[lang]?.get(key) ?: STRINGS35["en"]?.get(key))?.let { return it }
@@ -433,21 +489,21 @@ class MainActivity : Activity() {
         // sezione ROOT nel layout precedente (stato, tipo accesso con
         // Shizuku/Sui, operazioni, Android/data-obb, esplora, SELinux).
         // 1.6.12 canary interna: Step 1 plugin. Catalogo ufficiale
-        // GitHub (release plugins-v1.0.0, separata dalle beta: niente
+        // GitHub (release plugins-v1.1.0, separata dalle beta: niente
         // riga versionCode nelle note, update checker non la confonde)
         // + plugin pilota Convertitore immagini scaricabile/verificato.
         // 1.6.14 canary interna: Step 2 plugin Editor testo avanzato
-        // nel catalogo ufficiale GitHub (stessa release plugins-v1.0.0).
+        // nel catalogo ufficiale GitHub (stessa release plugins-v1.1.0).
         // 1.6.15 canary interna: Step 3 plugin Rinomina in massa nel
         // catalogo + fix tracker (posizione Impostazioni, sfondo,
         // elimina APK beta dopo aggiornamento automatico).
         // 1.6.16 canary interna: Step 4 plugin Estrattore audio
-        // nel catalogo ufficiale GitHub (stessa release plugins-v1.0.0).
+        // nel catalogo ufficiale GitHub (stessa release plugins-v1.1.0).
         // 1.6.17 canary interna: UI Monet coerente Krylo in tutti
         // i 4 plugin (header/schede/pills/icone), catalogo aggiornato
         // alle nuove versioni plugin, nessuna funzione cambiata.
         // 1.6.18 canary interna: Step 5 plugin Backup cartelle nel
-        // catalogo ufficiale GitHub (stessa release plugins-v1.0.0) +
+        // catalogo ufficiale GitHub (stessa release plugins-v1.1.0) +
         // fix inset plugin: finestra non full immersive in tutti i
         // 5 plugin, header non piu' accavallato alla status bar.
         // 1.6.19 canary interna: catalogo plugin confronta la
@@ -457,11 +513,40 @@ class MainActivity : Activity() {
         // tema scelto in Krylo (sistema/chiaro/scuro + sfondo)
         // passato ai plugin nell'intent e ricordato da loro.
         // 1.6.21 canary interna: Step 6 plugin Scanner documenti
-        // nel catalogo ufficiale GitHub (stessa release plugins-v1.0.0).
+        // nel catalogo ufficiale GitHub (stessa release plugins-v1.1.0).
         // 1.6.25 canary interna: icone plugin nascoste dal launcher
         // di sistema (nuove versioni di tutti e 6 i plugin); se ci
         // sono plugin installati, nella bottom bar accanto a Cestino
         // compare "Plug-in" e da li' si seleziona il plugin da aprire.
+        // Stable Orion: niente INTERNET in app, quindi il catalogo
+        // plugin apre il download ufficiale GitHub nel browser.
+        // I plugin installati si aprono da Krylo (bottom bar Plug-in).
+        // P0 audit 2026-12-19: seleziona segnalati Pulizia, avvisi
+        // keeper/stale, firma aggiornamento. 6 lingue.
+        private val STRINGS40: Map<String, Map<String, String>> = mapOf(
+            "it" to mapOf("incoming_too_big" to "File troppo grande o spazio insufficiente: non salvato", "archive_conflicts" to "Conflitti nell'estrazione", "archive_conflict_msg" to "Questi file esistono già e non saranno sovrascritti:", "plugin_unverified" to "Plugin non ufficiale", "plugin_unverified_msg" to "Questo plugin non è firmato con la chiave ufficiale Krylo. Aprirlo e passargli il file/cartella selezionati?", "root_sui_not_running" to "Sui non è attivo: verifica il modulo Magisk Sui e riavvia, poi riprova.", "root_timeout" to "Backend privilegiato non risponde: operazione interrotta", "clone_shared_key_warn" to "Tutti i cloni Krylo condividono la stessa chiave di firma locale: se la perdi disinstallando Krylo, i cloni non potranno essere aggiornati con la stessa firma."),
+            "en" to mapOf("incoming_too_big" to "File too large or not enough space: not saved", "archive_conflicts" to "Extraction conflicts", "archive_conflict_msg" to "These files already exist and will not be overwritten:", "plugin_unverified" to "Unofficial plugin", "plugin_unverified_msg" to "This plugin is not signed with the official Krylo key. Open it and pass the selected file/folder?", "root_sui_not_running" to "Sui is not active: check the Sui Magisk module and reboot, then try again.", "root_timeout" to "Privileged backend is not responding: operation stopped", "clone_shared_key_warn" to "All Krylo clones share the same local signing key: if you lose it by uninstalling Krylo, clones cannot be updated with the same signature."),
+            "es" to mapOf("incoming_too_big" to "Archivo demasiado grande o espacio insuficiente: no guardado", "archive_conflicts" to "Conflictos de extracción", "archive_conflict_msg" to "Estos archivos ya existen y no se sobrescribirán:", "plugin_unverified" to "Plugin no oficial", "plugin_unverified_msg" to "Este plugin no está firmado con la clave oficial de Krylo. ¿Abrirlo y pasarle el archivo/carpeta seleccionado?", "root_sui_not_running" to "Sui no está activo: comprueba el módulo Magisk Sui y reinicia, luego inténtalo de nuevo.", "root_timeout" to "El backend privilegiado no responde: operación detenida", "clone_shared_key_warn" to "Todos los clones Krylo comparten la misma clave local de firma: si la pierdes al desinstalar Krylo, los clones no podrán actualizarse con la misma firma."),
+            "fr" to mapOf("incoming_too_big" to "Fichier trop grand ou espace insuffisant : non enregistré", "archive_conflicts" to "Conflits d'extraction", "archive_conflict_msg" to "Ces fichiers existent déjà et ne seront pas écrasés :", "plugin_unverified" to "Plugin non officiel", "plugin_unverified_msg" to "Ce plugin n'est pas signé avec la clé officielle Krylo. L'ouvrir et lui transmettre le fichier/dossier sélectionné ?", "root_sui_not_running" to "Sui n'est pas actif : vérifiez le module Magisk Sui et redémarrez, puis réessayez.", "root_timeout" to "Le backend privilégié ne répond pas : opération arrêtée", "clone_shared_key_warn" to "Tous les clones Krylo partagent la même clé locale de signature : si vous la perdez en désinstallant Krylo, les clones ne pourront pas être mis à jour avec la même signature."),
+            "de" to mapOf("incoming_too_big" to "Datei zu groß oder nicht genug Speicher: nicht gespeichert", "archive_conflicts" to "Konflikte beim Entpacken", "archive_conflict_msg" to "Diese Dateien existieren bereits und werden nicht überschrieben:", "plugin_unverified" to "Inoffizielles Plugin", "plugin_unverified_msg" to "Dieses Plugin ist nicht mit dem offiziellen Krylo-Schlüssel signiert. Öffnen und ausgewählte Datei/Ordner übergeben?", "root_sui_not_running" to "Sui ist nicht aktiv: Sui-Magisk-Modul prüfen und neu starten, dann erneut versuchen.", "root_timeout" to "Privilegiertes Backend antwortet nicht: Vorgang gestoppt", "clone_shared_key_warn" to "Alle Krylo-Klone teilen denselben lokalen Signaturschlüssel: Geht er durch Deinstallation von Krylo verloren, können Klone nicht mit derselben Signatur aktualisiert werden."),
+            "pt" to mapOf("incoming_too_big" to "Ficheiro demasiado grande ou espaço insuficiente: não guardado", "archive_conflicts" to "Conflitos de extração", "archive_conflict_msg" to "Estes ficheiros já existem e não serão substituídos:", "plugin_unverified" to "Plugin não oficial", "plugin_unverified_msg" to "Este plugin não está assinado com a chave oficial Krylo. Abrir e passar o ficheiro/pasta selecionado?", "root_sui_not_running" to "O Sui não está ativo: verifica o módulo Magisk Sui e reinicia, depois tenta novamente.", "root_timeout" to "Backend privilegiado sem resposta: operação interrompida", "clone_shared_key_warn" to "Todos os clones Krylo partilham a mesma chave local de assinatura: se a perderes ao desinstalar o Krylo, os clones não poderão ser atualizados com a mesma assinatura.")
+        )
+        private val STRINGS39: Map<String, Map<String, String>> = mapOf(
+            "it" to mapOf("select_flagged" to "Seleziona segnalati", "deselect_flagged" to "Deseleziona segnalati", "clean_stale_skipped" to "Alcuni file sono cambiati dopo l'analisi e non sono stati spostati: rifai l'analisi", "clean_keeper_warn" to "Attenzione: la selezione include l'originale da conservare o file non segnalati. Se sposti anche l'originale, nel cestino finiscono tutte le copie.", "upd_verify_signature" to "Download bloccato: l'APK scaricato è firmato con un certificato diverso da Krylo Manager installata (canale diverso). File eliminato, niente installazione."),
+            "en" to mapOf("select_flagged" to "Select flagged", "deselect_flagged" to "Deselect flagged", "clean_stale_skipped" to "Some files changed after the scan and were not moved: run the scan again", "clean_keeper_warn" to "Warning: the selection includes the original to keep or unflagged files. If you move the original too, every copy ends up in the trash.", "upd_verify_signature" to "Download blocked: the downloaded APK is signed with a different certificate than the installed Krylo Manager (different channel). File deleted, nothing installed."),
+            "es" to mapOf("select_flagged" to "Seleccionar marcados", "deselect_flagged" to "Deseleccionar marcados", "clean_stale_skipped" to "Algunos archivos cambiaron después del análisis y no se movieron: repite el análisis", "clean_keeper_warn" to "Atención: la selección incluye el original a conservar o archivos no marcados. Si mueves también el original, todas las copias acaban en la papelera.", "upd_verify_signature" to "Descarga bloqueada: el APK descargado está firmado con un certificado distinto al de Krylo Manager instalada (canal diferente). Archivo eliminado, nada instalado."),
+            "fr" to mapOf("select_flagged" to "Sélectionner les signalés", "deselect_flagged" to "Désélectionner les signalés", "clean_stale_skipped" to "Certains fichiers ont changé après l'analyse et n'ont pas été déplacés : relancez l'analyse", "clean_keeper_warn" to "Attention : la sélection inclut l'original à conserver ou des fichiers non signalés. Si vous déplacez aussi l'original, toutes les copies finissent dans la corbeille.", "upd_verify_signature" to "Téléchargement bloqué : l'APK téléchargé est signé avec un certificat différent de Krylo Manager installée (canal différent). Fichier supprimé, rien installé."),
+            "de" to mapOf("select_flagged" to "Markierte auswählen", "deselect_flagged" to "Markierte abwählen", "clean_stale_skipped" to "Einige Dateien haben sich nach der Analyse geändert und wurden nicht verschoben: Analyse erneut ausführen", "clean_keeper_warn" to "Achtung: Die Auswahl enthält das zu behaltende Original oder nicht markierte Dateien. Wenn du auch das Original verschiebst, landen alle Kopien im Papierkorb.", "upd_verify_signature" to "Download blockiert: Die heruntergeladene APK ist mit einem anderen Zertifikat signiert als das installierte Krylo Manager (anderer Kanal). Datei gelöscht, nichts installiert."),
+            "pt" to mapOf("select_flagged" to "Selecionar sinalizados", "deselect_flagged" to "Desselecionar sinalizados", "clean_stale_skipped" to "Alguns ficheiros mudaram depois da análise e não foram movidos: repete a análise", "clean_keeper_warn" to "Atenção: a seleção inclui o original a conservar ou ficheiros não sinalizados. Se moveres também o original, todas as cópias vão para o lixo.", "upd_verify_signature" to "Download bloqueado: o APK descarregado está assinado com um certificado diferente do Krylo Manager instalado (canal diferente). Ficheiro eliminado, nada instalado.")
+        )
+        private val STRINGS38: Map<String, Map<String, String>> = mapOf(
+            "it" to mapOf("plugin_catalog_sub" to "Plugin ufficiali su GitHub: il download si apre nel browser, Krylo stable non ha internet", "plugin_not_installed" to "Non installato: tocca per aprire il download GitHub nel browser", "plugin_update_available" to "Aggiornamento disponibile: %1\$s \u2192 %2\$s, tocca per aprire il download GitHub nel browser"),
+            "en" to mapOf("plugin_catalog_sub" to "Official plugins on GitHub: download opens in your browser, stable Krylo has no internet permission", "plugin_not_installed" to "Not installed: tap to open the GitHub download in your browser", "plugin_update_available" to "Update available: %1\$s \u2192 %2\$s, tap to open the GitHub download in your browser"),
+            "es" to mapOf("plugin_catalog_sub" to "Plugins oficiales en GitHub: la descarga se abre en el navegador, Krylo estable no tiene internet", "plugin_not_installed" to "No instalado: toca para abrir la descarga de GitHub en el navegador", "plugin_update_available" to "Actualización disponible: %1\$s \u2192 %2\$s, toca para abrir la descarga de GitHub en el navegador"),
+            "fr" to mapOf("plugin_catalog_sub" to "Plugins officiels sur GitHub : le téléchargement s'ouvre dans le navigateur, Krylo stable n'a pas internet", "plugin_not_installed" to "Non installé : touchez pour ouvrir le téléchargement GitHub dans le navigateur", "plugin_update_available" to "Mise à jour disponible : %1\$s \u2192 %2\$s, touchez pour ouvrir le téléchargement GitHub dans le navigateur"),
+            "de" to mapOf("plugin_catalog_sub" to "Offizielle Plugins auf GitHub: Download öffnet im Browser, stabiles Krylo hat kein Internet", "plugin_not_installed" to "Nicht installiert: tippen, um den GitHub-Download im Browser zu öffnen", "plugin_update_available" to "Update verfügbar: %1\$s \u2192 %2\$s, tippen, um den GitHub-Download im Browser zu öffnen"),
+            "pt" to mapOf("plugin_catalog_sub" to "Plugins oficiais no GitHub: o download abre no navegador, o Krylo estável não tem internet", "plugin_not_installed" to "Não instalado: toque para abrir o download do GitHub no navegador", "plugin_update_available" to "Atualização disponível: %1\$s \u2192 %2\$s, toque para abrir o download do GitHub no navegador")
+        )
         private val STRINGS37: Map<String, Map<String, String>> = mapOf(
             "it" to mapOf("plugin_nav" to "Plug-in"),
             "en" to mapOf("plugin_nav" to "Plugins"),
@@ -828,8 +913,8 @@ class MainActivity : Activity() {
         // canary sarebbero falsi.
         private val STRINGS23: Map<String, Map<String, String>> = mapOf(
             "it" to mapOf(
-                "sec_sub" to "Internet solo per gli aggiornamenti GitHub (disattivabile), niente tracciamento",
-                "sec_msg" to "In questa beta Krylo Manager ha il permesso internet SOLO per il controllo aggiornamenti: con il toggle attivo contatta GitHub (release pubbliche di Orkxrate/Krylo) al massimo una volta al giorno e scarica l'APK da GitHub solo se tocchi Scarica e installa. Nessun file inviato, nessun tracciamento, nessuna pubblicità. Toggle spento = nessuna chiamata di rete (il controllo manuale resta possibile solo se lo tocchi tu).\n\nNon è un client email e non può filtrare lo spam della tua casella: quello lo fa il provider email (Gmail ecc.).\n\nProtezioni attive:\n- Link e QR: prima di aprire mostra destinazione vera e avvisa su http, indirizzi IP, nomi camuffati e azioni email/SMS/telefono.\n- File in arrivo da altre app: nomi ripuliti, mai scritture fuori da Download/cache.\n- Archivi: estrazione bloccata fuori dalla cartella scelta e limite anti zip-bomb sullo spazio libero.\n- Dati privati (chiave clone, firma, impostazioni) esclusi da backup e condivisione.\n- APK: installazione solo con conferma/selettore di sistema; controlla sempre la provenienza.\n- Aggiornamenti: download in Download verificato (dimensione, SHA-256 se dichiarato, package e versionCode reale dell'APK) prima di proporre l'installazione; mai una versione uguale o più vecchia.",
+                "sec_sub" to "Internet per aggiornamenti GitHub (disattivabili) e plugin ufficiali su tocco, niente tracciamento",
+                "sec_msg" to "In questa beta Krylo Manager ha il permesso internet per il controllo aggiornamenti e, solo se tocchi un plugin ufficiale nel catalogo, per scaricarlo da GitHub: con il toggle attivo contatta GitHub (release pubbliche di Orkxrate/Krylo) al massimo una volta al giorno e scarica l'APK da GitHub solo se tocchi Scarica e installa. Nessun file inviato, nessun tracciamento, nessuna pubblicità. Toggle spento = nessun controllo automatico; restano solo azioni manuali che tocchi tu (controllo aggiornamenti o download plugin ufficiale).\n\nNon è un client email e non può filtrare lo spam della tua casella: quello lo fa il provider email (Gmail ecc.).\n\nProtezioni attive:\n- Link e QR: prima di aprire mostra destinazione vera e avvisa su http, indirizzi IP, nomi camuffati e azioni email/SMS/telefono.\n- File in arrivo da altre app: nomi ripuliti, mai scritture fuori da Download/cache.\n- Archivi: estrazione bloccata fuori dalla cartella scelta e limite anti zip-bomb sullo spazio libero.\n- Dati privati (chiave clone, firma, impostazioni) esclusi da backup e condivisione.\n- APK: installazione solo con conferma/selettore di sistema; controlla sempre la provenienza.\n- Aggiornamenti: download in Download verificato (dimensione, SHA-256 se dichiarato, package e versionCode reale dell'APK) prima di proporre l'installazione; mai una versione uguale o più vecchia.",
                 "qr_scan_sub" to "QR, DataMatrix, PDF417, EAN, Code 128 e altri: decodifica locale, nessuna rete per la scansione",
                 "perm_msg" to "Per leggere e gestire i file serve l'accesso alla memoria. I file restano sul telefono: in questa beta internet serve solo al controllo aggiornamenti GitHub, disattivabile in Impostazioni.",
                 "about_desc" to "File manager e pulizia onesta. Nessuna pubblicità, nessun tracciamento. In questa beta internet serve solo al controllo aggiornamenti GitHub (disattivabile).",
@@ -862,8 +947,8 @@ class MainActivity : Activity() {
                 "upd_new" to "Nuova"
             ),
             "en" to mapOf(
-                "sec_sub" to "Internet only for GitHub updates (can be turned off), no tracking",
-                "sec_msg" to "In this beta Krylo Manager has the internet permission ONLY for update checks: with the toggle on it contacts GitHub (public Orkxrate/Krylo releases) at most once a day and downloads the APK from GitHub only if you tap Download and install. No files sent, no tracking, no ads. Toggle off = no network calls (manual check only if you tap it).\n\nIt is not an email client and cannot filter your mailbox spam: your email provider does that.\n\nActive protections:\n- Links & QR: shows the real destination first and warns about http, IP addresses, disguised names and email/SMS/phone actions.\n- Files from other apps: names sanitized, never writes outside Download/cache.\n- Archives: extraction blocked outside the chosen folder, anti zip-bomb free-space limit.\n- Private data (clone key, signature, settings) excluded from backup and sharing.\n- APKs: install only with system confirmation/chooser; always check the source.\n- Updates: download to Download verified (size, SHA-256 if declared, package and real APK versionCode) before install is offered; never an equal or older version.",
+                "sec_sub" to "Internet for GitHub updates (can be turned off) and official plugins on tap, no tracking",
+                "sec_msg" to "In this beta Krylo Manager has the internet permission for update checks and, only if you tap an official plugin in the catalog, to download it from GitHub: with the toggle on it contacts GitHub (public Orkxrate/Krylo releases) at most once a day and downloads the APK from GitHub only if you tap Download and install. No files sent, no tracking, no ads. Toggle off = no automatic checks; only manual actions you tap remain (update check or official plugin download).\n\nIt is not an email client and cannot filter your mailbox spam: your email provider does that.\n\nActive protections:\n- Links & QR: shows the real destination first and warns about http, IP addresses, disguised names and email/SMS/phone actions.\n- Files from other apps: names sanitized, never writes outside Download/cache.\n- Archives: extraction blocked outside the chosen folder, anti zip-bomb free-space limit.\n- Private data (clone key, signature, settings) excluded from backup and sharing.\n- APKs: install only with system confirmation/chooser; always check the source.\n- Updates: download to Download verified (size, SHA-256 if declared, package and real APK versionCode) before install is offered; never an equal or older version.",
                 "qr_scan_sub" to "QR, DataMatrix, PDF417, EAN, Code 128 and more: local decoding, no network for scanning",
                 "perm_msg" to "File access is needed to read and manage files. Files stay on the phone: in this beta internet is only for GitHub update checks, which can be turned off in Settings.",
                 "about_desc" to "File manager and honest cleaning. No ads, no tracking. In this beta internet is only for GitHub update checks (can be turned off).",
@@ -896,8 +981,8 @@ class MainActivity : Activity() {
                 "upd_new" to "New"
             ),
             "es" to mapOf(
-                "sec_sub" to "Internet solo para actualizaciones de GitHub (desactivable), sin rastreo",
-                "sec_msg" to "En esta beta Krylo Manager tiene permiso de internet SOLO para buscar actualizaciones: con el interruptor activo contacta GitHub (releases públicas de Orkxrate/Krylo) como máximo una vez al día y descarga el APK de GitHub solo si tocas Descargar e instalar. Sin envío de archivos, sin rastreo, sin publicidad. Interruptor apagado = ninguna llamada de red.\n\nNo es un cliente de correo y no puede filtrar el spam de tu buzón: eso lo hace tu proveedor.\n\nProtecciones: destino real antes de abrir enlaces/QR con avisos, nombres entrantes saneados, extracción limitada anti zip-bomb, datos privados fuera de copias y compartidos, APK solo con confirmación/selector del sistema, actualizaciones verificadas (tamaño, SHA-256 si se declara, paquete y versionCode real) y nunca una versión igual o anterior.",
+                "sec_sub" to "Internet para actualizaciones de GitHub (desactivables) y plugins oficiales al tocar, sin rastreo",
+                "sec_msg" to "En esta beta Krylo Manager tiene permiso de internet para buscar actualizaciones y, solo si tocas un plugin oficial del catálogo, para descargarlo de GitHub: con el interruptor activo contacta GitHub (releases públicas de Orkxrate/Krylo) como máximo una vez al día y descarga el APK de GitHub solo si tocas Descargar e instalar. Sin envío de archivos, sin rastreo, sin publicidad. Interruptor apagado = sin comprobaciones automáticas; solo acciones manuales que toques (actualizaciones o descarga de plugin oficial).\n\nNo es un cliente de correo y no puede filtrar el spam de tu buzón: eso lo hace tu proveedor.\n\nProtecciones: destino real antes de abrir enlaces/QR con avisos, nombres entrantes saneados, extracción limitada anti zip-bomb, datos privados fuera de copias y compartidos, APK solo con confirmación/selector del sistema, actualizaciones verificadas (tamaño, SHA-256 si se declara, paquete y versionCode real) y nunca una versión igual o anterior.",
                 "qr_scan_sub" to "QR, DataMatrix, PDF417, EAN, Code 128 y más: decodificación local, sin red para escanear",
                 "perm_msg" to "Se necesita acceso al almacenamiento para leer y gestionar archivos. Los archivos quedan en el teléfono: en esta beta internet es solo para buscar actualizaciones en GitHub, desactivable en Ajustes.",
                 "about_desc" to "Gestor de archivos y limpieza honesta. Sin publicidad ni rastreo. En esta beta internet es solo para buscar actualizaciones en GitHub (desactivable).",
@@ -930,8 +1015,8 @@ class MainActivity : Activity() {
                 "upd_new" to "Nueva"
             ),
             "fr" to mapOf(
-                "sec_sub" to "Internet uniquement pour les mises à jour GitHub (désactivable), aucun pistage",
-                "sec_msg" to "Dans cette bêta, Krylo Manager a l'autorisation internet UNIQUEMENT pour vérifier les mises à jour : interrupteur actif, il contacte GitHub (releases publiques Orkxrate/Krylo) au maximum une fois par jour et télécharge l'APK depuis GitHub seulement si vous touchez Télécharger et installer. Aucun envoi de fichiers, aucun pistage, aucune pub. Interrupteur éteint = aucun appel réseau.\n\nCe n'est pas un client mail et il ne peut pas filtrer le spam de votre boîte : c'est le rôle du fournisseur.\n\nProtections : destination réelle avant ouverture des liens/QR avec alertes, noms entrants nettoyés, extraction limitée anti zip-bomb, données privées exclues des sauvegardes et partages, APK uniquement avec confirmation/sélecteur système, mises à jour vérifiées (taille, SHA-256 si déclaré, package et versionCode réel) et jamais une version égale ou plus ancienne.",
+                "sec_sub" to "Internet pour les mises à jour GitHub (désactivables) et plugins officiels sur demande, aucun pistage",
+                "sec_msg" to "Dans cette bêta, Krylo Manager a l'autorisation internet pour vérifier les mises à jour et, seulement si vous touchez un plugin officiel du catalogue, pour le télécharger depuis GitHub : interrupteur actif, il contacte GitHub (releases publiques Orkxrate/Krylo) au maximum une fois par jour et télécharge l'APK depuis GitHub seulement si vous touchez Télécharger et installer. Aucun envoi de fichiers, aucun pistage, aucune pub. Interrupteur éteint = aucune vérification automatique ; seules les actions manuelles que vous touchez restent (mises à jour ou téléchargement de plugin officiel).\n\nCe n'est pas un client mail et il ne peut pas filtrer le spam de votre boîte : c'est le rôle du fournisseur.\n\nProtections : destination réelle avant ouverture des liens/QR avec alertes, noms entrants nettoyés, extraction limitée anti zip-bomb, données privées exclues des sauvegardes et partages, APK uniquement avec confirmation/sélecteur système, mises à jour vérifiées (taille, SHA-256 si déclaré, package et versionCode réel) et jamais une version égale ou plus ancienne.",
                 "qr_scan_sub" to "QR, DataMatrix, PDF417, EAN, Code 128 et autres : décodage local, aucun réseau pour le scan",
                 "perm_msg" to "L'accès au stockage est nécessaire pour lire et gérer les fichiers. Les fichiers restent sur le téléphone : dans cette bêta, internet sert uniquement aux mises à jour GitHub, désactivables dans les Réglages.",
                 "about_desc" to "Gestionnaire de fichiers et nettoyage honnête. Aucune pub, aucun pistage. Dans cette bêta, internet sert uniquement aux mises à jour GitHub (désactivables).",
@@ -964,8 +1049,8 @@ class MainActivity : Activity() {
                 "upd_new" to "Nouvelle"
             ),
             "de" to mapOf(
-                "sec_sub" to "Internet nur für GitHub-Updates (abschaltbar), kein Tracking",
-                "sec_msg" to "In dieser Beta hat Krylo Manager die Internetberechtigung NUR für die Update-Prüfung: mit aktivem Schalter kontaktiert sie GitHub (öffentliche Orkxrate/Krylo-Releases) höchstens einmal am Tag und lädt das APK von GitHub nur herunter, wenn du Herunterladen und installieren antippst. Kein Dateiversand, kein Tracking, keine Werbung. Schalter aus = keine Netzaufrufe.\n\nEs ist kein E-Mail-Programm und kann Spam im Postfach nicht filtern: das macht der Anbieter.\n\nSchutz: echtes Ziel vor Link/QR mit Warnungen, bereinigte Dateinamen, begrenztes Entpacken gegen Zip-Bomben, private Daten aus Backup/Teilen ausgeschlossen, APK nur mit Systembestätigung/-auswahl, Updates geprüft (Größe, SHA-256 falls deklariert, Paket und echter versionCode) und nie eine gleiche oder ältere Version.",
+                "sec_sub" to "Internet für GitHub-Updates (abschaltbar) und offizielle Plugins auf Tipp, kein Tracking",
+                "sec_msg" to "In dieser Beta hat Krylo Manager die Internetberechtigung für die Update-Prüfung und, nur wenn du ein offizielles Plugin im Katalog antippst, zum Download von GitHub: mit aktivem Schalter kontaktiert sie GitHub (öffentliche Orkxrate/Krylo-Releases) höchstens einmal am Tag und lädt das APK von GitHub nur herunter, wenn du Herunterladen und installieren antippst. Kein Dateiversand, kein Tracking, keine Werbung. Schalter aus = keine automatischen Prüfungen; nur manuelle Aktionen bleiben (Update-Prüfung oder Download offizieller Plugins).\n\nEs ist kein E-Mail-Programm und kann Spam im Postfach nicht filtern: das macht der Anbieter.\n\nSchutz: echtes Ziel vor Link/QR mit Warnungen, bereinigte Dateinamen, begrenztes Entpacken gegen Zip-Bomben, private Daten aus Backup/Teilen ausgeschlossen, APK nur mit Systembestätigung/-auswahl, Updates geprüft (Größe, SHA-256 falls deklariert, Paket und echter versionCode) und nie eine gleiche oder ältere Version.",
                 "qr_scan_sub" to "QR, DataMatrix, PDF417, EAN, Code 128 und mehr: lokale Dekodierung, kein Netz zum Scannen",
                 "perm_msg" to "Für Dateien ist Speicherzugriff nötig. Dateien bleiben auf dem Handy: in dieser Beta ist Internet nur für GitHub-Update-Prüfungen, in den Einstellungen abschaltbar.",
                 "about_desc" to "Dateimanager und ehrliche Reinigung. Keine Werbung, kein Tracking. In dieser Beta ist Internet nur für GitHub-Update-Prüfungen (abschaltbar).",
@@ -998,8 +1083,8 @@ class MainActivity : Activity() {
                 "upd_new" to "Neu"
             ),
             "pt" to mapOf(
-                "sec_sub" to "Internet só para atualizações do GitHub (desativável), sem rastreio",
-                "sec_msg" to "Nesta beta o Krylo Manager tem permissão de internet SÓ para verificar atualizações: com o interruptor ativo contacta GitHub (releases públicas Orkxrate/Krylo) no máximo uma vez por dia e transfere o APK do GitHub só se tocar em Transferir e instalar. Sem envio de ficheiros, sem rastreio, sem publicidade. Interruptor desligado = nenhuma chamada de rede.\n\nNão é um cliente de email e não pode filtrar o spam da caixa: isso faz o fornecedor.\n\nProteções: destino real antes de abrir links/QR com avisos, nomes recebidos limpos, extração limitada anti zip-bomb, dados privados fora de cópias e partilhas, APK só com confirmação/seletor do sistema, atualizações verificadas (tamanho, SHA-256 se declarado, pacote e versionCode real) e nunca uma versão igual ou mais antiga.",
+                "sec_sub" to "Internet para atualizações do GitHub (desativáveis) e plugins oficiais ao tocar, sem rastreio",
+                "sec_msg" to "Nesta beta o Krylo Manager tem permissão de internet para verificar atualizações e, só se tocares num plugin oficial do catálogo, para o descarregar do GitHub: com o interruptor ativo contacta GitHub (releases públicas Orkxrate/Krylo) no máximo uma vez por dia e transfere o APK do GitHub só se tocar em Transferir e instalar. Sem envio de ficheiros, sem rastreio, sem publicidade. Interruptor desligado = sem verificações automáticas; só ações manuais que tocares (atualizações ou download de plugin oficial).\n\nNão é um cliente de email e não pode filtrar o spam da caixa: isso faz o fornecedor.\n\nProteções: destino real antes de abrir links/QR com avisos, nomes recebidos limpos, extração limitada anti zip-bomb, dados privados fora de cópias e partilhas, APK só com confirmação/seletor do sistema, atualizações verificadas (tamanho, SHA-256 se declarado, pacote e versionCode real) e nunca uma versão igual ou mais antiga.",
                 "qr_scan_sub" to "QR, DataMatrix, PDF417, EAN, Code 128 e outros: descodificação local, sem rede para digitalizar",
                 "perm_msg" to "É necessário acesso ao armazenamento para ler e gerir ficheiros. Os ficheiros ficam no telemóvel: nesta beta a internet é só para verificar atualizações no GitHub, desativável nas Definições.",
                 "about_desc" to "Gestor de ficheiros e limpeza honesta. Sem publicidade nem rastreio. Nesta beta a internet é só para verificar atualizações no GitHub (desativável).",
@@ -1861,7 +1946,10 @@ class MainActivity : Activity() {
             android.content.pm.PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 42)
         val startAction = intent.action
-        if (intent.action == "it.spaziolibero.INSTALL_RESULT") handleInstallResult(intent) else handleIncomingIntent(intent)
+        // P0: INSTALL_RESULT va solo al receiver non esportato.
+        // MainActivity è esportata: un intent esterno con questa azione
+        // (e un EXTRA_INTENT annidato) viene ignorato, mai lanciato.
+        if (intent.action != InstallResultReceiver.ACTION_INSTALL_RESULT) handleIncomingIntent(intent)
         intent = Intent()
         // Update checker canary 1.4.6: controllo automatico solo ad
         // avvio normale (mai sopra installazioni/file in arrivo),
@@ -1884,22 +1972,7 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.action == "it.spaziolibero.INSTALL_RESULT") handleInstallResult(intent)
-        else handleIncomingIntent(intent)
-    }
-    private fun handleInstallResult(intent: Intent) {
-        val status = intent.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -999)
-        when (status) {
-            android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                @Suppress("DEPRECATION") val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
-                if (confirm != null) try { startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                    catch (e: Exception) { toast(t("install_failed") + ": " + (e.message ?: "")) }
-                else toast(t("install_failed"))
-            }
-            android.content.pm.PackageInstaller.STATUS_SUCCESS -> { toast(t("install_done")); invalidateCache() }
-            else -> toast(t("install_failed") + ": " +
-                (intent.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE) ?: status.toString()))
-        }
+        if (intent.action != InstallResultReceiver.ACTION_INSTALL_RESULT) handleIncomingIntent(intent)
     }
     private fun requestInstallPermission(pending: File?) {
         prefs.edit().putBoolean("pending_install_awaiting", true)
@@ -1942,9 +2015,13 @@ class MainActivity : Activity() {
                             Environment.DIRECTORY_DOWNLOADS)
                         val name = "krylo-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT)
                             .format(Date()) + ".txt"
-                        val dest = File(dir, name); dest.writeText(sharedText)
+                        val bytes = sharedText.toByteArray(Charsets.UTF_8)
+                        val dest = SafeFileOps.writeStreamToUnique(
+                            bytes.inputStream(), dir, name, 10L * 1024 * 1024)
+                            ?: throw Exception("write failed")
                         runOnUiThread {
-                            invalidateCache(); currentDir = dir; categoryFilter = null
+                            notifyMediaAdded(listOf(dest.absolutePath))
+                            currentDir = dir; categoryFilter = null
                             tab = "file"; buildBottomNav(); showFiles()
                             toast("1 ${t("files_word")} → Download")
                         }
@@ -1974,10 +2051,10 @@ class MainActivity : Activity() {
             thread {
                 try {
                     val dir = File(cacheDir, "install").apply { mkdirs() }
-                    val dest = File(dir, firstName.ifEmpty { "app.apk" })
-                    contentResolver.openInputStream(uris[0])?.use { input ->
-                        dest.outputStream().use { input.copyTo(it) }
-                    } ?: throw Exception("stream nullo")
+                    val dest = contentResolver.openInputStream(uris[0])?.use { input ->
+                        SafeFileOps.writeStreamToUnique(input, dir,
+                            firstName.ifEmpty { "app.apk" }, 8L * 1024 * 1024 * 1024)
+                    } ?: throw Exception(t("incoming_too_big"))
                     runOnUiThread {
                         val ln = dest.name.lowercase(Locale.ROOT)
                         if (ln.endsWith(".apks") || ln.endsWith(".xapk") || ln.endsWith(".apkm"))
@@ -1991,6 +2068,7 @@ class MainActivity : Activity() {
             val destDir = Environment.getExternalStoragePublicDirectory(
                 Environment.DIRECTORY_DOWNLOADS)
             val saved = mutableListOf<File>()
+            var failed = 0
             for (uri in uris) {
                 try {
                     var name = "file"
@@ -1999,15 +2077,14 @@ class MainActivity : Activity() {
                         if (idx >= 0 && c.moveToFirst()) name = c.getString(idx) ?: name
                     }
                     name = safeIncomingName(name)
-                    var dest = File(destDir, name)
-                    if (!isInsideDir(destDir, dest)) throw Exception("nome non sicuro")
-                    if (!dest.exists()) {
-                        contentResolver.openInputStream(uri)?.use { input ->
-                            dest.outputStream().use { input.copyTo(it) }
-                        }
+                    val probe = File(destDir, name)
+                    if (!isInsideDir(destDir, probe)) throw Exception("nome non sicuro")
+                    val dest = contentResolver.openInputStream(uri)?.use { input ->
+                        SafeFileOps.writeStreamToUnique(input, destDir, name,
+                            32L * 1024 * 1024 * 1024)
                     }
-                    if (dest.exists() && dest.length() > 0) saved.add(dest)
-                } catch (e: Exception) { }
+                    if (dest != null) saved.add(dest) else failed++
+                } catch (e: Exception) { failed++ }
             }
             runOnUiThread {
                 if (saved.isNotEmpty()) {
@@ -2016,10 +2093,10 @@ class MainActivity : Activity() {
                     tab = "file"; buildBottomNav(); showFiles()
                     scrollView.post {
                         rowViews[saved.first().absolutePath]?.first?.let { row ->
-                            scrollView.smoothScrollTo(0, (row.parent as View).top)
+                            if (animationsOn()) scrollView.smoothScrollTo(0, (row.parent as View).top) else scrollView.scrollTo(0, (row.parent as View).top)
                         }
                     }
-                    invalidateCache()
+                    notifyMediaAdded(saved.map { it.absolutePath })
                     toast("${saved.size} ${t("files_word")} → Download")
                     // Apri con Krylo Manager = apri DAVVERO in Krylo Manager (immagine,
                     // PDF, audio, testo, archivio), non solo salvare.
@@ -2030,12 +2107,13 @@ class MainActivity : Activity() {
                     // che rimanda a Krylo Manager all'infinito).
                     val ext = saved.firstOrNull()?.extension?.lowercase(Locale.ROOT) ?: ""
                     if (intent.action == Intent.ACTION_VIEW && saved.size == 1 &&
-                        ext in videoExts || ext in setOf("pdf","mp3","wav","ogg","flac","m4a","aac","opus",
+                        (ext in videoExts || ext in setOf("pdf","mp3","wav","ogg","flac","m4a","aac","opus",
                             "zip","rar","7z","tar","gz","tgz","xz","txt","log","md",
                             "json","xml","csv","ini","sh","kt","java","py","html",
-                            "css","js","php","jpg","jpeg","png","webp","gif","bmp","heic"))
-                        openFile(saved[0])
-                }
+                            "css","js","php","jpg","jpeg","png","webp","gif","bmp","heic")))
+                        openFile(saved[0], externalPreview = true)
+                    if (failed > 0) toast(t("incoming_too_big"), true)
+                } else if (failed > 0) toast(t("incoming_too_big"), true)
             }
         }
     }
@@ -2401,6 +2479,9 @@ class MainActivity : Activity() {
                     val box = homeRecentBox
                     val paths = recent.map { it.absolutePath }
                     if (tab == "home" && box != null && box.parent != null && paths != homeRecentShown) {
+                        // P0: le righe Recenti vecchie non sono più visibili:
+                        // fuori da rowViews, o "Seleziona tutto" le includerebbe.
+                        for (oldPath in homeRecentShown) rowViews.remove(oldPath)
                         box.removeAllViews()
                         if (recent.isEmpty()) box.addView(label(t("no_recent"), 14f, muted))
                         displayedFiles = recent; homeRecentShown = paths
@@ -2522,9 +2603,25 @@ class MainActivity : Activity() {
         super.onConfigurationChanged(newConfig)
         videoConfigHook?.invoke()
     }
-    private fun hasAccess() =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.isExternalStorageManager() else true
+    private fun hasAccess(): Boolean = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> Environment.isExternalStorageManager()
+        Build.VERSION.SDK_INT >= 23 -> checkSelfPermission(
+            android.Manifest.permission.READ_EXTERNAL_STORAGE) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            (Build.VERSION.SDK_INT >= 29 || checkSelfPermission(
+                android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED)
+        else -> true
+    }
     private fun requestAccess() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && Build.VERSION.SDK_INT >= 23) {
+            val perms = if (Build.VERSION.SDK_INT >= 29)
+                arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+            else arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            requestPermissions(perms, 43)
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) try {
             startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
         } catch (e: Exception) {
@@ -2557,6 +2654,12 @@ class MainActivity : Activity() {
     // ---------- HOME ----------
     private fun showHome() {
         searchActive = false
+        // P0: entrando in Home le righe della cartella precedente non
+        // esistono più a schermo. Senza questo azzeramento "Seleziona
+        // tutto" selezionava file invisibili di un'altra cartella.
+        rowViews.clear()
+        displayedFiles = emptyList()
+        homeRecentShown = emptyList()
         // FAB solo nelle cartelle reali (File): in Home/Recenti mai,
         // anche con selezione attiva o dopo un'operazione async.
         hideFab()
@@ -2677,6 +2780,7 @@ class MainActivity : Activity() {
         // Solo se i dati sono stale (primo avvio, rientro app, operazione
         // sui file): aggiornamento silenzioso in posto, non visibile.
         if (cached == null || recentStale || statsStale) refreshHomeData()
+        if (selected.isNotEmpty()) selectionBar()
     }
 
     private fun walkFiles(maxDepth: Int = 6, visit: (File) -> Unit) {
@@ -3113,7 +3217,7 @@ class MainActivity : Activity() {
         row.addView(dotsButton(f, menuContext))
         pressFeedback(row)
         row.setOnClickListener {
-            if (selected.isNotEmpty()) toggleSelect(f)
+            if (selected.isNotEmpty()) toggleSelect(f, withHaptic = true)
             else { haptic(row); if (f.isDirectory || isKnownSystemDir(f)) navigateTo(f) else openFile(f) }
         }
         // Pressione lunga = selezione (come prima), opzioni solo da \u22ee.
@@ -3170,7 +3274,7 @@ class MainActivity : Activity() {
         if (showPath) cell.addView(label(f.parent ?: "", 10f, muted).apply { gravity = Gravity.CENTER; maxLines = 1 })
         pressFeedback(cell)
         cell.setOnClickListener {
-            if (selected.isNotEmpty()) toggleSelect(f)
+            if (selected.isNotEmpty()) toggleSelect(f, withHaptic = true)
             else { haptic(cell); if (f.isDirectory || isKnownSystemDir(f)) navigateTo(f) else openFile(f) }
         }
         // Pressione lunga = selezione anche in griglia, opzioni da \u22ee.
@@ -3201,8 +3305,8 @@ class MainActivity : Activity() {
             content.addView(row, lp().apply { bottomMargin = dp(8) })
         }
     }
-    private fun toggleSelect(f: File) {
-        haptic(content)
+    private fun toggleSelect(f: File, withHaptic: Boolean = false) {
+        if (withHaptic) haptic(content)
         if (f.absolutePath in selected) selected.remove(f.absolutePath) else selected.add(f.absolutePath)
         // aggiorna SOLO la riga toccata e la barra sovrapposta: la lista non si muove
         rowViews[f.absolutePath]?.let { (row, icon) ->
@@ -3243,7 +3347,7 @@ class MainActivity : Activity() {
                         selected.clear(); selected.add(f.absolutePath); savedScrollY = 0; showFiles()
                         scrollView.post {
                             rowViews[f.absolutePath]?.first?.let { row ->
-                                scrollView.smoothScrollTo(0, maxOf(0, (row.parent as View).top - dp(12)))
+                                if (animationsOn()) scrollView.smoothScrollTo(0, maxOf(0, (row.parent as View).top - dp(12))) else scrollView.scrollTo(0, maxOf(0, (row.parent as View).top - dp(12)))
                             }
                         }
                     } else toast(t("exists_already"))
@@ -3303,7 +3407,7 @@ class MainActivity : Activity() {
                 prefs.edit().putString("root_status", if (granted) "active" else "denied").apply()
                 rootListCache.clear(); folderCountCache.clear()
                 runOnUiThread {
-                    toast(if (granted) t("shizuku_granted") else t("shizuku_denied"))
+                    toast(if (granted) t("root_active_msg") else if (accessType() == "sui") t("root_sui_not_running") else t("shizuku_denied"))
                     if (tab == "impostazioni") showSettings()
                     else if (tab == "file") { preserveScroll(); showFiles() }
                 }
@@ -3322,12 +3426,22 @@ class MainActivity : Activity() {
         Shizuku.pingBinder() &&
             Shizuku.checkSelfPermission() == android.content.pm.PackageManager.PERMISSION_GRANTED
     } catch (e: Exception) { false }
-    private fun privilegedListingEnabled(): Boolean =
-        prefBool("root_ops", false) ||
-            (accessType() == "su" && prefs.getString("root_status", "unknown") == "active") ||
-            (accessType() != "su" && shizukuReady())
-    /** Shell privilegiata, SOLO da thread di lavoro. null = backend non pronto. */
-    private fun execPrivileged(cmd: String): Pair<Int, String>? {
+    private fun privilegedListingEnabled(dir: File): Boolean =
+        privilegedAllowedFor(dir.absolutePath)
+    /** Shell privilegiata, SOLO da thread di lavoro. null = backend non pronto/timeout. */
+    private fun execPrivileged(cmd: String, timeoutMs: Long = 30_000): Pair<Int, String>? {
+        val maxOut = 8 * 1024 * 1024
+        fun readCapped(input: java.io.InputStream, overflow: java.util.concurrent.atomic.AtomicBoolean): String {
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                if (out.size() + n > maxOut) { overflow.set(true); break }
+                out.write(buf, 0, n)
+            }
+            return out.toString(Charsets.UTF_8.name())
+        }
         return try {
             when (accessType()) {
                 "shizuku", "sui" -> {
@@ -3336,29 +3450,57 @@ class MainActivity : Activity() {
                         ?: return null
                     val proc = service.newProcess(arrayOf("sh", "-c", cmd), null, null)
                         ?: return null
-                    var errText = ""
-                    val errThread = thread {
+                    val overflow = java.util.concurrent.atomic.AtomicBoolean(false)
+                    var outText = ""; var errText = ""
+                    val outThread = thread {
                         try {
-                            errText = android.os.ParcelFileDescriptor.AutoCloseInputStream(proc.errorStream)
-                                .bufferedReader().readText()
+                            outText = readCapped(
+                                android.os.ParcelFileDescriptor.AutoCloseInputStream(proc.inputStream),
+                                overflow)
                         } catch (e: Exception) { }
                     }
-                    val out = android.os.ParcelFileDescriptor.AutoCloseInputStream(proc.inputStream)
-                        .bufferedReader().readText()
-                    val code = proc.waitFor(); errThread.join(2000)
+                    val errThread = thread {
+                        try {
+                            errText = readCapped(
+                                android.os.ParcelFileDescriptor.AutoCloseInputStream(proc.errorStream),
+                                overflow)
+                        } catch (e: Exception) { }
+                    }
+                    val finished = try {
+                        proc.waitForTimeout(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS.name)
+                    } catch (e: Exception) { false }
+                    if (!finished || overflow.get()) {
+                        try { proc.destroy() } catch (e: Exception) { }
+                        outThread.join(1000); errThread.join(1000)
+                        return null
+                    }
+                    outThread.join(2000); errThread.join(2000)
+                    val code = proc.exitValue()
                     if (code == 0) prefs.edit().putString("root_status", "active").apply()
-                    code to (out + errText)
+                    code to (outText + errText)
                 }
                 else -> {
                     val proc = Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
-                    var errText = ""
-                    val errThread = thread {
-                        try { errText = proc.errorStream.bufferedReader().readText() } catch (e: Exception) { }
+                    val overflow = java.util.concurrent.atomic.AtomicBoolean(false)
+                    var outText = ""; var errText = ""
+                    val outThread = thread {
+                        try { outText = readCapped(proc.inputStream, overflow) }
+                        catch (e: Exception) { }
                     }
-                    val out = proc.inputStream.bufferedReader().readText()
-                    val code = proc.waitFor(); errThread.join(2000)
+                    val errThread = thread {
+                        try { errText = readCapped(proc.errorStream, overflow) }
+                        catch (e: Exception) { }
+                    }
+                    val finished = proc.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    if (!finished || overflow.get()) {
+                        try { proc.destroyForcibly() } catch (e: Exception) { proc.destroy() }
+                        outThread.join(1000); errThread.join(1000)
+                        return null
+                    }
+                    outThread.join(2000); errThread.join(2000)
+                    val code = proc.exitValue()
                     if (code == 0) prefs.edit().putString("root_status", "active").apply()
-                    code to (out + errText)
+                    code to (outText + errText)
                 }
             }
         } catch (e: Exception) { null }
@@ -3369,22 +3511,28 @@ class MainActivity : Activity() {
             if (accessType() == "sui") Sui.init(packageName)
             when {
                 !Shizuku.pingBinder() -> {
-                    dialog().setTitle(t("root_shizuku"))
-                        .setMessage(t("shizuku_not_running") + "\n\n" + t("shizuku_limits"))
-                        .setPositiveButton("OK") { _, _ ->
-                            try {
-                                packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
-                                    ?.let { startActivity(it) }
-                            } catch (e: Exception) { }
-                        }.setNegativeButton(t("cancel"), null).show()
+                    if (accessType() == "sui") {
+                        dialog().setTitle(t("root_sui"))
+                            .setMessage(t("root_sui_not_running"))
+                            .setPositiveButton("OK", null).show()
+                    } else {
+                        dialog().setTitle(t("root_shizuku"))
+                            .setMessage(t("shizuku_not_running") + "\n\n" + t("shizuku_limits"))
+                            .setPositiveButton("OK") { _, _ ->
+                                try {
+                                    packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                                        ?.let { startActivity(it) }
+                                } catch (e: Exception) { }
+                            }.setNegativeButton(t("cancel"), null).show()
+                    }
                 }
                 Shizuku.checkSelfPermission() == android.content.pm.PackageManager.PERMISSION_GRANTED -> {
                     prefs.edit().putString("root_status", "active").apply()
-                    toast(t("shizuku_granted")); if (tab == "impostazioni") showSettings()
+                    toast(t("root_active_msg")); if (tab == "impostazioni") showSettings()
                 }
                 else -> Shizuku.requestPermission(1001)
             }
-        } catch (e: Exception) { toast(t("shizuku_not_running")) }
+        } catch (e: Exception) { toast(if (accessType() == "sui") t("root_sui_not_running") else t("shizuku_not_running")) }
     }
     /** Conteggio noto senza shell privilegiata, null = da chiedere al backend. */
     private fun knownFolderCount(f: File): Int? {
@@ -3399,7 +3547,7 @@ class MainActivity : Activity() {
     private fun bindFolderCount(f: File, view: TextView, suffix: String) {
         val known = knownFolderCount(f)
         if (known != null) { view.text = "$known ${t("items")}$suffix"; return }
-        if (!privilegedListingEnabled()) { view.text = "— ${t("items")}$suffix"; return }
+        if (!privilegedListingEnabled(f)) { view.text = "— ${t("items")}$suffix"; return }
         view.text = "… ${t("items")}$suffix"
         val list = folderCountLabels.getOrPut(f.absolutePath) { mutableListOf() }
         list.add(view to suffix)
@@ -3424,28 +3572,32 @@ class MainActivity : Activity() {
         }, 150)
     }
     private fun requestFolderCountsNow(dirs: List<File>) {
-        val todo = dirs.filter { knownFolderCount(it) == null }
+        val todo = dirs.filter { privilegedListingEnabled(it) && knownFolderCount(it) == null }
             .filter { synchronized(folderCountPending) {
                 if (it.absolutePath in folderCountPending) false
                 else { folderCountPending.add(it.absolutePath); true }
             } }
-        if (todo.isEmpty() || !privilegedListingEnabled()) {
+        if (todo.isEmpty()) {
             todo.forEach { synchronized(folderCountPending) { folderCountPending.remove(it.absolutePath) } }
             return
         }
+        val generation = cacheGeneration
         thread {
             val script = todo.mapIndexed { i, d ->
-                "echo '@@KRYLO_COUNT@@$i'; ls -1a " + shellQuote(d.absolutePath) + " 2>/dev/null"
+                val q = shellQuote(d.absolutePath)
+                "printf '@@KRYLO_COUNT@@$i\\000'; " +
+                    "for p in $q/* $q/.[!.]* $q/..?*; do " +
+                    "[ -e \"\$p\" ] || [ -L \"\$p\" ] || continue; printf 'x\\000'; done"
             }.joinToString("; ")
             val result = execPrivileged(script)
             val counts = mutableMapOf<String, Int>()
             if (result != null && result.first == 0) {
                 var idx = -1; var n = 0
                 fun flush() { if (idx in todo.indices) counts[todo[idx].absolutePath] = n }
-                for (line in result.second.lineSequence()) {
-                    if (line.startsWith("@@KRYLO_COUNT@@")) {
-                        flush(); idx = line.removePrefix("@@KRYLO_COUNT@@").trim().toIntOrNull() ?: -1; n = 0
-                    } else if (line.isNotEmpty() && line != "." && line != "..") n++
+                for (token in result.second.split('\u0000')) {
+                    if (token.startsWith("@@KRYLO_COUNT@@")) {
+                        flush(); idx = token.removePrefix("@@KRYLO_COUNT@@").trim().toIntOrNull() ?: -1; n = 0
+                    } else if (token == "x") n++
                 }
                 flush()
             }
@@ -3453,7 +3605,7 @@ class MainActivity : Activity() {
                 for (d in todo) {
                     synchronized(folderCountPending) { folderCountPending.remove(d.absolutePath) }
                     val n = counts[d.absolutePath]
-                    if (n != null) {
+                    if (n != null && generation == cacheGeneration) {
                         folderCountCache[d.absolutePath] = n
                         folderCountLabels[d.absolutePath]?.forEach { (view, suffix) ->
                             view.text = "$n ${t("items")}$suffix"
@@ -3475,7 +3627,7 @@ class MainActivity : Activity() {
         lsChildren(dir, root = false)?.let { return it }
         knownChildren(dir)?.let { if (it.isNotEmpty()) return it }
         rootListCache[dir.absolutePath]?.let { return it.toTypedArray() }
-        if (privilegedListingEnabled()) {
+        if (privilegedListingEnabled(dir)) {
             requestRootListing(dir)
             // In attesa del root mostra comunque le voci note se ci sono.
             knownChildren(dir)?.let { return it }
@@ -3483,17 +3635,33 @@ class MainActivity : Activity() {
         return null
     }
     private fun lsChildren(dir: File, root: Boolean): Array<File>? = try {
+        // Nomi delimitati da NUL: newline/spazi nei nomi non rompono il
+        // parsing e nessun nome può imitare un marcatore di sezione.
+        val script = "d=\"\$1\"; for p in \"\$d\"/* \"\$d\"/.[!.]* \"\$d\"/..?*; do " +
+            "[ -e \"\$p\" ] || [ -L \"\$p\" ] || continue; printf '%s\\000' \"\${p##*/}\"; done"
         val (code, out) = if (root) {
-            execPrivileged("ls -1a " + shellQuote(dir.absolutePath) + " 2>/dev/null")
-                ?: (1 to "")
+            if (!privilegedListingEnabled(dir)) (1 to "")
+            else execPrivileged(
+                "d=" + shellQuote(dir.absolutePath) + "; " +
+                    "for p in \"\$d\"/* \"\$d\"/.[!.]* \"\$d\"/..?*; do " +
+                    "[ -e \"\$p\" ] || [ -L \"\$p\" ] || continue; " +
+                    "printf '%s\\000' \"\${p##*/}\"; done",
+                timeoutMs = 15_000) ?: (1 to "")
         } else {
-            val proc = ProcessBuilder("/system/bin/ls", "-1a", dir.absolutePath)
+            val proc = ProcessBuilder("/system/bin/sh", "-c", script, "krylo", dir.absolutePath)
                 .redirectErrorStream(true).start()
-            val text = proc.inputStream.bufferedReader().readText()
-            proc.waitFor() to text
+            var text = ""
+            val reader = thread {
+                try { text = proc.inputStream.bufferedReader().readText() }
+                catch (e: Exception) { }
+            }
+            val finished = proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)
+            if (!finished) proc.destroyForcibly()
+            reader.join(1000)
+            (if (finished) proc.exitValue() else 1) to text
         }
-        if (code != 0) null else out.lineSequence()
-            .map { it.trim() }.filter { it.isNotEmpty() && it != "." && it != ".." }
+        if (code != 0) null else out.split('\u0000')
+            .filter { it.isNotEmpty() && it != "." && it != ".." && !it.contains('/') }
             .map { File(dir, it) }.toList().toTypedArray()
             .takeIf { it.isNotEmpty() }
     } catch (e: Exception) { null }
@@ -3524,13 +3692,14 @@ class MainActivity : Activity() {
     private fun requestRootListing(dir: File) {
         val path = dir.absolutePath
         synchronized(rootListPending) {
-            if (path in rootListPending || path in rootListCache) return
+            if (path in rootListPending || rootListCache.containsKey(path)) return
             rootListPending.add(path)
         }
+        val generation = cacheGeneration
         thread {
             val kids = lsChildren(dir, root = true)
             synchronized(rootListPending) { rootListPending.remove(path) }
-            if (kids != null) {
+            if (kids != null && generation == cacheGeneration) {
                 rootListCache[path] = kids.toList()
                 folderCountCache[path] = kids.size
                 runOnUiThread {
@@ -3801,11 +3970,12 @@ class MainActivity : Activity() {
             } else {
                 content.addView(label(t(filter.first), 20f, ink, true))
                 content.addView(label(t("searching"), 14f, muted).apply { setPadding(0, dp(4), 0, dp(12)) })
+                val generation = cacheGeneration
                 thread {
                     val results = mutableListOf<File>()
                     walkFiles { if (it.extension.lowercase(Locale.ROOT) in filter.second) results.add(it) }
-                    categoryCache[filter.first] = results
-                    runOnUiThread { render(results) }
+                    if (generation == cacheGeneration) categoryCache[filter.first] = results
+                    runOnUiThread { if (generation == cacheGeneration) render(results) }
                 }
             }
             return
@@ -3899,15 +4069,25 @@ class MainActivity : Activity() {
             act(t("details")) { details(files[0]) }
         }
         if (files.any { it.isFile }) act(t("move_to_trash")) { trashSelected(files) }
-        val allVisibleSelected = rowViews.isNotEmpty() && rowViews.keys.all { it in selected }
+        // P0: solo righe davvero attaccate alla finestra corrente.
+        // rowViews può contenere residui di schermate precedenti: quelli
+        // non devono mai entrare in "Seleziona tutto".
+        val visiblePaths = rowViews.entries
+            .filter { it.value.first.parent != null && it.value.first.isAttachedToWindow }
+            .map { it.key }
+        val allVisibleSelected = visiblePaths.isNotEmpty() && visiblePaths.all { it in selected }
         act(if (allVisibleSelected) t("deselect_all") else t("select_all")) {
-            if (allVisibleSelected) {
-                selected.removeAll(rowViews.keys)
-                for (path in rowViews.keys) setRowSelected(path, false)
+            // Ricalcola al tap: la lista può essere cambiata nel frattempo.
+            val nowVisible = rowViews.entries
+                .filter { it.value.first.parent != null && it.value.first.isAttachedToWindow }
+                .map { it.key }
+            if (nowVisible.isNotEmpty() && nowVisible.all { it in selected }) {
+                selected.removeAll(nowVisible.toSet())
+                for (path in nowVisible) setRowSelected(path, false)
                 if (selected.isEmpty()) restoreContextBar() else selectionBar()
             } else {
-                selected.addAll(rowViews.keys)
-                for (path in rowViews.keys) setRowSelected(path, true)
+                selected.addAll(nowVisible)
+                for (path in nowVisible) setRowSelected(path, true)
                 selectionBar()
             }
             updateHeaderSelectBtn()
@@ -3975,46 +4155,157 @@ class MainActivity : Activity() {
         doPaste(files, isCut, destDir, !prefBool("confirm_overwrite", true))
     }
     private fun doPaste(files: List<File>, isCut: Boolean, destDir: File, overwrite: Boolean) {
+        val clipboardAtStart = clipboard
         beginOperation()
         thread {
             var done = 0
+            var failed = 0
+            val remaining = mutableListOf<File>()
+            withFileOperationLock {
             try {
-            for (f in files) {
-                var dest = File(destDir, f.name); var i = 1
-                if (!overwrite) while (dest.exists()) { dest = File(destDir, "${f.nameWithoutExtension} ($i).${f.extension}"); i++ }
-                else if (dest.exists() && dest.absolutePath != f.absolutePath) dest.delete()
-                var ok = try {
-                    if (isCut) f.renameTo(dest) || (f.copyTo(dest, overwrite = false).exists() && f.delete())
-                    else f.copyTo(dest, overwrite = false).exists()
-                } catch (e: Exception) { false }
-                if (!ok && prefBool("root_ops", false)) ok = rootPaste(f, dest, isCut, overwrite)
-                if (ok) {
-                    done++; restoreconIfNeeded(dest)
-                    if (isCut) notifyMediaRemoved(listOf(f.absolutePath))
-                    notifyMediaAdded(listOf(dest.absolutePath))
+                // P0: deduplica sorgenti e scarta i figli già contenuti in
+                // una cartella selezionata (copiarli due volte o dentro la
+                // copia del genitore creava risultati imprevedibili).
+                val planned = mutableListOf<File>()
+                for (f in files.distinctBy { SafeFileOps.canonical(it).path }
+                    .sortedBy { SafeFileOps.canonical(it).path.length }) {
+                    if (planned.any { it.isDirectory && SafeFileOps.isSameOrInside(f, it) }) {
+                        done++ // già incluso nella copia del genitore
+                    } else planned.add(f)
                 }
+                val reservedNames = mutableSetOf<String>()
+                for (f in planned) {
+                    // Nomi destinazione riservati dentro lo stesso incolla:
+                    // due sorgenti omonime non si sovrascrivono tra loro.
+                    var preferred = f.name
+                    run {
+                        var i = 1
+                        while (reservedNames.any { it.equals(preferred, true) }) {
+                            val dot = f.name.lastIndexOf('.')
+                            preferred = if (dot > 0) "${f.name.substring(0, dot)} ($i)${f.name.substring(dot)}"
+                            else "${f.name} ($i)"
+                            i++
+                        }
+                    }
+                    reservedNames.add(preferred)
+                    val result = SafeFileOps.pasteOne(
+                        source = f,
+                        destDir = destDir,
+                        overwrite = overwrite,
+                        isCut = isCut,
+                        preferredName = preferred,
+                        reservedNames = reservedNames - preferred
+                    )
+                    var committedDest = if (result.committed) result.dest else null
+                    var sourceGone = result.sourceRemoved || result.alreadyThere
+                    if (!result.committed && privilegedAllowedFor(f.absolutePath) &&
+                        privilegedAllowedFor(File(destDir, preferred).absolutePath)) {
+                        val rootDest = rootPaste(f, destDir, preferred, isCut, overwrite)
+                        if (rootDest != null) {
+                            committedDest = rootDest
+                            sourceGone = !isCut || !SafeFileOps.existsNoFollow(f)
+                        }
+                    }
+                    if (committedDest != null) {
+                        done++
+                        restoreconIfNeeded(committedDest)
+                        if (isCut && sourceGone) notifyMediaRemoved(listOf(f.absolutePath))
+                        notifyMediaAdded(listOf(committedDest.absolutePath))
+                        // Se la destinazione è committata ma la sorgente
+                        // tagliata non si è potuta rimuovere, NON rimettere
+                        // l'elemento negli appunti: riprovare duplicherebbe.
+                        if (isCut && !sourceGone) failed++
+                    } else {
+                        failed++
+                        remaining.add(f)
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("Krylo Manager", "paste", e)
+            } finally { endOperation() }
             }
-            } catch (e: Exception) { } finally { endOperation() }
             runOnUiThread {
-                clipboard = null; toast("${t("done")}: $done ${t("files_word")} ${if (isCut) t("moved_word") else t("copied_word")}"); refresh(true)
+                // Solo se gli appunti sono ancora quelli di questa
+                // operazione: un nuovo copia/taglia non va azzerato.
+                if (clipboard == clipboardAtStart)
+                    clipboard = if (remaining.isEmpty()) null else remaining to isCut
+                selected.removeAll(files.map { it.absolutePath }.toSet())
+                val msg = "${t("done")}: $done ${t("files_word")} " +
+                    if (isCut) t("moved_word") else t("copied_word")
+                toast(if (failed > 0) "$msg • $failed ${t("share_fail")}" else msg)
+                refresh(true)
             }
         }
     }
-    // Fallback privilegiato per copia/spostamento falliti normalmente.
-    private fun rootPaste(f: File, dest: File, isCut: Boolean, overwrite: Boolean): Boolean {
-        val destPath = dest.absolutePath
-        val inProtected = listOf(f.absolutePath, destPath).any {
-            it.contains("/Android/data/") || it.contains("/Android/obb/") ||
-            it.endsWith("/Android/data") || it.endsWith("/Android/obb") }
-        if (inProtected && !prefBool("root_data", false)) return false
-        return try {
-            val cmd = StringBuilder()
-            cmd.append("mkdir -p ").append(shellQuote(dest.parentFile?.absolutePath ?: "/")).append(" && ")
-            if (overwrite) cmd.append("rm -rf ").append(shellQuote(destPath)).append(" && ")
-            if (isCut) cmd.append("mv ").append(shellQuote(f.absolutePath)).append(' ').append(shellQuote(destPath))
-            else cmd.append("cp -r ").append(shellQuote(f.absolutePath)).append(' ').append(shellQuote(destPath))
-            execPrivileged(cmd.toString())?.first == 0 && dest.exists() && (!isCut || !f.exists())
+    /**
+     * Fallback privilegiato P0: copia in staging nascosto nella cartella
+     * destinazione, verifica, poi commit con backup/rollback. La vecchia
+     * destinazione non viene mai cancellata prima che lo staging sia pronto
+     * (prima: rm -rf dest && cp, e con dest==sorgente si auto-cancellava).
+     * Restituisce la destinazione committata o null.
+     */
+    private fun rootPaste(f: File, destDir: File, preferredName: String,
+                          isCut: Boolean, overwrite: Boolean): File? {
+        // Mai dentro se stessa, mai sopra la sorgente.
+        if (f.isDirectory && SafeFileOps.isSameOrInside(destDir, f)) return null
+        val sameParent = SafeFileOps.canonical(destDir) ==
+            SafeFileOps.canonical(f.parentFile ?: f)
+        if (sameParent && preferredName == f.name) {
+            if (isCut) return f // già lì
+            return null // copia su se stesso: il percorso normale rinomina
+        }
+        val dest = File(destDir, preferredName)
+        if (SafeFileOps.canonical(dest) == SafeFileOps.canonical(f)) return null
+        if (!privilegedAllowedFor(f.absolutePath) ||
+            !privilegedAllowedFor(dest.absolutePath)) return null
+        val stamp = System.nanoTime().toString()
+        val staging = File(destDir, ".krylo-root-paste-$stamp.tmp")
+        val backup = File(destDir, ".krylo-root-backup-$stamp.tmp")
+        val srcQ = shellQuote(f.absolutePath)
+        val dirQ = shellQuote(destDir.absolutePath)
+        val destQ = shellQuote(dest.absolutePath)
+        val stagingQ = shellQuote(staging.absolutePath)
+        val backupQ = shellQuote(backup.absolutePath)
+        // Verifica staging: esistenza + per i file dimensione uguale; per le
+        // cartelle conteggio file uguale. cp -r di una cartella crea davvero
+        // l'albero (il vecchio copyTo creava la cartella vuota).
+        val verify = "[ -e $stagingQ ] && " +
+            "if [ -f $srcQ ]; then [ \"$(stat -c %s $srcQ)\" = \"$(stat -c %s $stagingQ)\" ]; " +
+            "elif [ -d $srcQ ]; then [ \"$(find $srcQ -type f | wc -l)\" = \"$(find $stagingQ -type f | wc -l)\" ]; " +
+            "else [ -e $stagingQ ]; fi"
+        val commit = if (overwrite) {
+            // Backup della vecchia destinazione, commit, pulizia backup.
+            // Se il commit fallisce il backup torna al suo posto.
+            "if [ -e $destQ ] || [ -L $destQ ]; then mv $destQ $backupQ || exit 1; fi; " +
+            "if mv $stagingQ $destQ; then rm -rf $backupQ; else " +
+            "if [ -e $backupQ ] || [ -L $backupQ ]; then mv $backupQ $destQ; fi; exit 1; fi"
+        } else {
+            // Senza overwrite: se il nome è occupato non toccare nulla.
+            "if [ -e $destQ ] || [ -L $destQ ]; then rm -rf $stagingQ; exit 1; fi; " +
+            "mv $stagingQ $destQ"
+        }
+        val cmd = "mkdir -p $dirQ && rm -rf $stagingQ $backupQ && " +
+            "cp -r $srcQ $stagingQ && $verify && $commit"
+        val ok = try {
+            execPrivileged(cmd, timeoutMs = 600_000)?.first == 0 && SafeFileOps.existsNoFollow(dest)
         } catch (e: Exception) { false }
+        if (!ok) {
+            // Pulizia staging privilegiata best-effort; il backup, se esiste
+            // e la destinazione manca, è l'unica copia: non cancellarlo.
+            try {
+                execPrivileged(
+                    "rm -rf $stagingQ; " +
+                    "if [ ! -e $destQ ] && { [ -e $backupQ ] || [ -L $backupQ ]; }; " +
+                    "then mv $backupQ $destQ; fi"
+                )
+            } catch (_: Exception) { }
+            return null
+        }
+        if (isCut) {
+            // Sorgente rimossa solo dopo commit verificato.
+            try { execPrivileged("rm -rf $srcQ", timeoutMs = 120_000) } catch (_: Exception) { }
+        }
+        return dest
     }
     private fun trashSelected(files: List<File>) {
         val realFiles = files.filter { it.isFile }
@@ -4025,11 +4316,14 @@ class MainActivity : Activity() {
                 beginOperation()
                 thread {
                     var moved = 0
+                    withFileOperationLock {
                     try {
                         for (f in realFiles) if (moveToTrash(f)) moved++
                     } catch (e: Exception) { } finally { endOperation() }
+                    }
                     runOnUiThread {
-                        selected.clear(); overlay.removeAllViews(); hideFab()
+                        selected.removeAll(realFiles.map { it.absolutePath }.toSet())
+                        if (selected.isEmpty()) { overlay.removeAllViews(); hideFab() }
                         toast(if (moved == realFiles.size) "$moved ${t("moved_trash")}"
                               else "$moved/${realFiles.size} ${t("moved_trash")}")
                         refresh(true)
@@ -4052,7 +4346,7 @@ class MainActivity : Activity() {
     }
     private fun mimeOf(f: File) = MimeTypeMap.getSingleton()
         .getMimeTypeFromExtension(f.extension.lowercase(Locale.ROOT)) ?: "*/*"
-    private fun openFile(f: File) {
+    private fun openFile(f: File, externalPreview: Boolean = false) {
         try {
             if (f.extension.lowercase(Locale.ROOT) in setOf("apks","xapk","apkm")) { installApks(f); return }
             if (f.extension.lowercase(Locale.ROOT) == "pdf") { viewPdf(f); return }
@@ -4062,8 +4356,8 @@ class MainActivity : Activity() {
                 return
             }
             if (f.extension.lowercase(Locale.ROOT) in setOf("txt","log","md","json","xml","csv","ini","sh","kt","java","py","html","css","js","php")) { viewText(f); return }
-            if (f.extension.lowercase(Locale.ROOT) in setOf("jpg","jpeg","png","webp","gif","bmp","heic")) { viewImage(f); return }
-            if (isVideoFile(f)) { playVideo(f); return }
+            if (f.extension.lowercase(Locale.ROOT) in setOf("jpg","jpeg","png","webp","gif","bmp","heic")) { viewImage(f, externalPreview); return }
+            if (isVideoFile(f)) { playVideo(f, if (externalPreview) listOf(f) else null); return }
             val isApk = f.extension.lowercase(Locale.ROOT) == "apk"
             if (isApk) {
                 val view = Intent(Intent.ACTION_VIEW).apply {
@@ -4100,8 +4394,8 @@ class MainActivity : Activity() {
                     f.inputStream().use { it.copyTo(out) }
                     session.fsync(out)
                 }
-                val intent = Intent(this, MainActivity::class.java).apply { action = "it.spaziolibero.INSTALL_RESULT" }
-                val pi = android.app.PendingIntent.getActivity(this, sessionId, intent,
+                val intent = Intent(this, InstallResultReceiver::class.java).apply { action = InstallResultReceiver.ACTION_INSTALL_RESULT }
+                val pi = android.app.PendingIntent.getBroadcast(this, sessionId, intent,
                     android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE)
                 session.commit(pi.intentSender)
                 session.close()
@@ -4112,11 +4406,21 @@ class MainActivity : Activity() {
         }
     }
     private fun cloneApk(f: File) {
+        beginOperation()
         thread {
-            var dest = File(f.parentFile, f.nameWithoutExtension + "-clone.apk"); var i = 1
-            while (dest.exists()) { dest = File(f.parentFile, f.nameWithoutExtension + "-clone ($i).apk"); i++ }
-            val ok = try { f.copyTo(dest).exists() && dest.length() == f.length() } catch (e: Exception) { false }
-            runOnUiThread { toast(if (ok) "${t("clone_created")}: ${dest.name}" else t("share_fail")); refresh(true) }
+            val result = withFileOperationLock {
+                SafeFileOps.pasteOne(f, f.parentFile ?: currentDir, overwrite = false,
+                    isCut = false, preferredName = f.nameWithoutExtension + "-clone.apk")
+            }
+            endOperation()
+            val dest = result.dest
+            runOnUiThread {
+                if (result.committed && dest != null) {
+                    notifyMediaAdded(listOf(dest.absolutePath))
+                    toast("${t("clone_created")}: ${dest.name}")
+                } else toast(t("share_fail"))
+                refresh(true)
+            }
         }
     }
 
@@ -4130,6 +4434,8 @@ class MainActivity : Activity() {
         styleInput(input)
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(label(t("clone_full_msg"), 14f, muted).apply { setPadding(dp(20), dp(8), dp(20), dp(4)) })
+        box.addView(label(t("clone_shared_key_warn"), 13f, muted)
+            .apply { setPadding(dp(20), dp(2), dp(20), dp(4)) })
         box.addView(input)
         dialog().setTitle(t("clone_full")).setView(box)
             .setPositiveButton(t("clone_full")) { _, _ ->
@@ -4138,14 +4444,48 @@ class MainActivity : Activity() {
                     toast(t("share_fail")); return@setPositiveButton
                 }
                 toast(t("clone_full") + "\u2026", true)
+                beginOperation()
                 thread {
-                    var dest = File(f.parentFile, f.nameWithoutExtension + "-clone.apk"); var i = 1
-                    while (dest.exists()) { dest = File(f.parentFile, f.nameWithoutExtension + "-clone ($i).apk"); i++ }
-                    val res = try { ApkCloner.clone(f, dest, oldPkg, newPkg, File(filesDir, "clonekey")) }
-                        catch (e: Exception) { null }
+                    var dest: File? = null
+                    val res = try {
+                        withFileOperationLock {
+                            val dir = f.parentFile ?: currentDir
+                            var attempt = 0
+                            var cloned: ApkCloner.Result? = null
+                            while (attempt < 20 && cloned == null) {
+                                attempt++
+                                val candidate = File(dir, SafeFileOps.freeName(dir,
+                                    f.nameWithoutExtension + "-clone.apk"))
+                                try {
+                                    cloned = ApkCloner.clone(f, candidate, oldPkg, newPkg,
+                                        File(filesDir, "clonekey"))
+                                    dest = candidate
+                                } catch (e: Exception) {
+                                    if (e.message != "clone_dest_exists") throw e
+                                }
+                            }
+                            // Verifica finale indipendente: package nuovo
+                            // e certificato presenti nell'APK prodotto.
+                            val produced = dest
+                            if (cloned != null && produced != null) {
+                                val archive = packageManager.getPackageArchiveInfo(
+                                    produced.absolutePath, 0)
+                                val certs = signingCertDigests(newPkg, produced.absolutePath)
+                                if (archive?.packageName != newPkg || certs.isNullOrEmpty()) {
+                                    SafeFileOps.deleteTree(produced)
+                                    dest = null
+                                    null
+                                } else cloned
+                            } else null
+                        }
+                    } catch (e: Exception) { null } finally { endOperation() }
                     runOnUiThread {
-                        if (res != null) { toast("${t("clone_created")}: ${dest.name} ($newPkg)", true); refresh(true) }
-                        else toast(t("share_fail"))
+                        val produced = dest
+                        if (res != null && produced != null) {
+                            notifyMediaAdded(listOf(produced.absolutePath))
+                            toast("${t("clone_created")}: ${produced.name} ($newPkg)", true)
+                            refresh(true)
+                        } else toast(t("share_fail"))
                     }
                 }
             }.setNegativeButton(t("cancel"), null).show()
@@ -4176,8 +4516,8 @@ class MainActivity : Activity() {
                     }
                 }
                 if (count == 0) { session.abandon(); runOnUiThread { toast(t("apks_no_apk")) }; return@thread }
-                val intent = Intent(this, MainActivity::class.java).apply { action = "it.spaziolibero.INSTALL_RESULT" }
-                val pi = android.app.PendingIntent.getActivity(this, sessionId, intent,
+                val intent = Intent(this, InstallResultReceiver::class.java).apply { action = InstallResultReceiver.ACTION_INSTALL_RESULT }
+                val pi = android.app.PendingIntent.getBroadcast(this, sessionId, intent,
                     android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE)
                 session.commit(pi.intentSender)
                 session.close()
@@ -4249,7 +4589,8 @@ class MainActivity : Activity() {
     // seek con tempi, precedente/successivo nella lista, schermo
     // intero con rotazione, controlli che si nascondono da soli.
     private fun playVideo(startFile: File, playlistIn: List<File>? = null,
-        onTrashed: ((File) -> Unit)? = null) {
+        onTrashed: ((File) -> Unit)? = null,
+        beforeTrash: ((File) -> Boolean)? = null) {
         var playlist = (playlistIn ?: displayedFiles.filter { isVideoFile(it) && it.exists() })
             .distinctBy { it.absolutePath }
         if (playlist.none { it.absolutePath == startFile.absolutePath }) {
@@ -4786,10 +5127,13 @@ class MainActivity : Activity() {
             val f = currentFile()
             beginOperation()
             thread {
-                val ok = try { moveToTrash(f) } finally { endOperation() }
+                // P0 Pulizia: riverifica snapshot/hash prima del cestino.
+                val stale = beforeTrash != null && !beforeTrash(f)
+                val ok = try { !stale && moveToTrash(f) } finally { endOperation() }
                 runOnUiThread {
                     if (closed) return@runOnUiThread
-                    if (ok) {
+                    if (stale) toast(t("clean_stale_skipped"), true)
+                    else if (ok) {
                         toast(t("done"))
                         onTrashed?.invoke(f)
                         playlist = playlist.filter { it.absolutePath != f.absolutePath }
@@ -5694,12 +6038,13 @@ class MainActivity : Activity() {
             tab == "file" -> showFab()
         }
     }
-    private fun viewImage(f: File) {
+    private fun viewImage(f: File, externalPreview: Boolean = false) {
         // Immagini della lista/cartella/categoria corrente; se il file non
         // e' nella lista mostrata (cestino, apertura esterna), le sorelle
         // nella stessa cartella.
-        var images = displayedFiles.filter { isImageFile(it) && it.exists() }
-        if (images.none { it.absolutePath == f.absolutePath }) {
+        var images = if (externalPreview) listOf(f)
+            else displayedFiles.filter { isImageFile(it) && it.exists() }
+        if (!externalPreview && images.none { it.absolutePath == f.absolutePath }) {
             images = (f.parentFile?.listFiles() ?: emptyArray())
                 .filter { it.isFile && isImageFile(it) }
                 .sortedBy { it.name.lowercase(Locale.ROOT) }
@@ -5707,6 +6052,7 @@ class MainActivity : Activity() {
         if (images.none { it.absolutePath == f.absolutePath }) images = listOf(f)
         val start = images.indexOfFirst { it.absolutePath == f.absolutePath }.coerceAtLeast(0)
         showViewer(images.map { Found(it, "") }, start,
+            externalPreview = externalPreview,
             onTrashed = { file -> selected.remove(file.absolutePath); invalidateCache() },
             onClose = { trashed, current ->
                 if (trashed) refresh(true)
@@ -5717,6 +6063,7 @@ class MainActivity : Activity() {
     // della stessa lista e pulsante Sposta nel cestino: dopo il cestino
     // passa automaticamente alla successiva (o chiude se era l'ultima rimasta).
     private fun showViewer(itemsIn: List<Found>, startIn: Int,
+        externalPreview: Boolean = false,
         onTrashed: (File) -> Unit, onClose: (Boolean, File?) -> Unit) {
         val items = itemsIn.toMutableList()
         if (items.isEmpty()) return
@@ -5727,20 +6074,20 @@ class MainActivity : Activity() {
         // secondo l'heap (768px telefoni deboli, 1024px gli altri), una
         // decode alla volta, cache max 3 bitmap liberata alla chiusura.
         val viewerMaxDim = if (Runtime.getRuntime().maxMemory() < 256L * 1024 * 1024) 768 else 1024
-        val bmpCache = object : LinkedHashMap<Int, android.graphics.Bitmap>(4, 0.75f, true) {
-            override fun removeEldestEntry(e: MutableMap.MutableEntry<Int, android.graphics.Bitmap>) = size > 3
+        val bmpCache = object : LinkedHashMap<String, android.graphics.Bitmap>(4, 0.75f, true) {
+            override fun removeEldestEntry(e: MutableMap.MutableEntry<String, android.graphics.Bitmap>) = size > 3
         }
-        val inFlight = mutableSetOf<Int>()
+        val inFlight = mutableSetOf<String>()
         var cacheGen = 0
         val decodeLock = Any()
         fun preloadNeighbors(center: Int) {
             for (n in listOf(center + 1, center - 1)) {
                 if (n !in items.indices) continue
-                if (synchronized(bmpCache) { bmpCache.containsKey(n) || !inFlight.add(n) }) continue
-                val file = items[n].file; val gen = cacheGen
+                val file = items[n].file; val key = file.absolutePath; val gen = cacheGen
+                if (synchronized(bmpCache) { bmpCache.containsKey(key) || !inFlight.add(key) }) continue
                 thread {
                     val bmp = synchronized(decodeLock) { decodeCleanPreview(file, viewerMaxDim) }
-                    synchronized(bmpCache) { inFlight.remove(n); if (bmp != null && gen == cacheGen) bmpCache[n] = bmp }
+                    synchronized(bmpCache) { inFlight.remove(key); if (bmp != null && gen == cacheGen) bmpCache[key] = bmp }
                 }
             }
         }
@@ -5791,10 +6138,17 @@ class MainActivity : Activity() {
         val nextBtn = btn("›", cardBg, ink) {}.apply {
             minHeight = dp(48); setPadding(0, 0, 0, 0)
         }
-        val trashBtn = btn(t("move_to_trash"), gold, onGold) {}.apply {
+        // Da Apri con/Condividi l'azione principale e' Chiudi: il cestino
+        // resta disponibile ma secondario, per evitare tocchi sbagliati.
+        // Dentro File/Pulizia resta invece l'azione oro principale.
+        val trashBtn = btn(t("move_to_trash"),
+            if (externalPreview) cardBg else gold,
+            if (externalPreview) ink else onGold) {}.apply {
             minHeight = dp(48); maxLines = 1
         }
-        val closeBtn = btn(t("close"), cardBg, ink) {}.apply {
+        val closeBtn = btn(t("close"),
+            if (externalPreview) gold else cardBg,
+            if (externalPreview) onGold else ink) {}.apply {
             minHeight = dp(48); maxLines = 1; minWidth = dp(92)
         }
         val navRow = LinearLayout(this).apply {
@@ -5809,10 +6163,17 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(8), 0, dp(4))
         }
-        actions.addView(trashBtn, lp(0, dp(48)).apply {
-            weight = 1f; rightMargin = dp(8)
-        })
-        actions.addView(closeBtn, lp(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)))
+        if (externalPreview) {
+            actions.addView(closeBtn, lp(0, dp(48)).apply {
+                weight = 1.35f; rightMargin = dp(8)
+            })
+            actions.addView(trashBtn, lp(0, dp(48)).apply { weight = 1f })
+        } else {
+            actions.addView(trashBtn, lp(0, dp(48)).apply {
+                weight = 1f; rightMargin = dp(8)
+            })
+            actions.addView(closeBtn, lp(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)))
+        }
         box.addView(actions)
         val dlg = dialog().setView(box).create()
         var viewerClosed = false
@@ -5829,7 +6190,7 @@ class MainActivity : Activity() {
             prevBtn.alpha = if (index > 0) 1f else 0.35f
             nextBtn.alpha = if (index < items.lastIndex) 1f else 0.35f
             hint.text = t("preview_swipe_hint")
-            val cached = synchronized(bmpCache) { bmpCache[index] }
+            val cached = synchronized(bmpCache) { bmpCache[f.absolutePath] }
             if (cached != null) {
                 // Gia' precaricata: nessuna schermata vuota allo swipe.
                 iv.clearColorFilter(); iv.setPadding(0, 0, 0, 0)
@@ -5848,9 +6209,10 @@ class MainActivity : Activity() {
                 iv.scaleType = ImageView.ScaleType.FIT_CENTER
                 iv.setPadding(dp(28), dp(28), dp(28), dp(28))
             }
+            val shownPath = f.absolutePath; val shownGen = cacheGen
             thread {
                 val bmp = synchronized(decodeLock) { decodeCleanPreview(f, viewerMaxDim) }
-                if (bmp != null) synchronized(bmpCache) { bmpCache[index] = bmp }
+                if (bmp != null && shownGen == cacheGen) synchronized(bmpCache) { bmpCache[shownPath] = bmp }
                 runOnUiThread {
                     if (token != loadToken || viewerClosed) return@runOnUiThread
                     if (bmp != null) {
@@ -5865,30 +6227,51 @@ class MainActivity : Activity() {
                 }
             }
         }
-        prevBtn.setOnClickListener { haptic(prevBtn); if (index > 0) { index--; showCurrent() } }
-        nextBtn.setOnClickListener { haptic(nextBtn); if (index < items.lastIndex) { index++; showCurrent() } }
-        trashBtn.setOnClickListener {
-            haptic(trashBtn)
-            val f = items[index].file
+        prevBtn.setOnClickListener { if (index > 0) { haptic(prevBtn); index--; showCurrent() } }
+        nextBtn.setOnClickListener { if (index < items.lastIndex) { haptic(nextBtn); index++; showCurrent() } }
+        var trashBusy = false
+        fun doTrashCurrent() {
+            if (trashBusy || items.isEmpty()) return
+            val item = items[index]
+            val f = item.file
+            trashBusy = true
+            trashBtn.isEnabled = false; prevBtn.isEnabled = false; nextBtn.isEnabled = false
             beginOperation()
             thread {
-                val ok = try { moveToTrash(f) } finally { endOperation() }
+                val stale = item.scanSize >= 0 && !revalidateCleanItem(item)
+                val ok = try { !stale && moveToTrash(f) } finally { endOperation() }
                 runOnUiThread {
+                    trashBusy = false
+                    trashBtn.isEnabled = true; prevBtn.isEnabled = true; nextBtn.isEnabled = true
                     if (!dlg.isShowing) return@runOnUiThread
-                    if (ok) {
+                    if (stale) toast(t("clean_stale_skipped"), true)
+                    else if (ok) {
                         trashedAny = true
                         onTrashed(f)
-                        items.removeAt(index)
-                        cacheGen++; synchronized(bmpCache) { bmpCache.clear() }
+                        val removedAt = items.indexOfFirst { it.file.absolutePath == f.absolutePath }
+                        if (removedAt >= 0) items.removeAt(removedAt)
+                        cacheGen++; synchronized(bmpCache) { bmpCache.clear(); inFlight.clear() }
                         toast(t("done"))
                         if (items.isEmpty()) dlg.dismiss()
                         else {
+                            if (removedAt in 0 until index) index--
                             if (index > items.lastIndex) index = items.lastIndex
+                            if (index < 0) index = 0
                             showCurrent()
                         }
                     } else toast(t("share_fail"))
                 }
             }
+        }
+        trashBtn.setOnClickListener {
+            if (trashBusy) return@setOnClickListener
+            haptic(trashBtn)
+            if (externalPreview) {
+                dialog().setTitle(t("move_trash_q"))
+                    .setMessage(items[index].file.name + "\n" + t("restore_note"))
+                    .setPositiveButton(t("move")) { _, _ -> doTrashCurrent() }
+                    .setNegativeButton(t("cancel"), null).show()
+            } else doTrashCurrent()
         }
         // Popola testi/contatore/segnaposto PRIMA di show(): prima il
         // dialogo appariva vuoto e poi cresceva/ricentrava quando
@@ -5943,7 +6326,8 @@ class MainActivity : Activity() {
                 }
             }.setNegativeButton(t("cancel"), null).show()
     }
-    private fun sheetMenu(title: String, items: List<String>, onPick: (Int) -> Unit) {
+    private fun sheetMenu(title: String, items: List<String>, rowMaxLines: Int = 2,
+        rowHeightDp: Int = 60, onPick: (Int) -> Unit) {
         // Titolo fisso fuori dallo scroll e lista con altezza massima:
         // con molte voci il dialogo non esce piu' dallo schermo e il
         // titolo non scorre via.
@@ -5961,11 +6345,11 @@ class MainActivity : Activity() {
                 pressFeedback(this)
                 setOnClickListener { haptic(this); dlg.dismiss(); onPick(idx) }
             }
-            rowItem.addView(label(text, 16f, ink).apply { maxLines = 2 },
+            rowItem.addView(label(text, 16f, ink).apply { this.maxLines = rowMaxLines },
                 lp(0, ViewGroup.LayoutParams.WRAP_CONTENT).apply { weight = 1f })
             sheet.addView(rowItem, lp().apply { bottomMargin = dp(6) })
         }
-        val scrollH = minOf(items.size * dp(60) + dp(6),
+        val scrollH = minOf(items.size * dp(rowHeightDp) + dp(6),
             (resources.displayMetrics.heightPixels * 0.68f).toInt())
         outer.addView(ScrollView(this).apply { addView(sheet) },
             lp(ViewGroup.LayoutParams.MATCH_PARENT, scrollH))
@@ -6033,6 +6417,20 @@ class MainActivity : Activity() {
                     b.background = rounded(if (primary) gold else cardBg, 12)
                     b.minHeight = dp(48); b.minimumHeight = dp(48)
                     b.setPadding(dp(12), dp(8), dp(12), dp(8))
+                    b.setOnTouchListener { v, ev ->
+                        when (ev.actionMasked) {
+                            android.view.MotionEvent.ACTION_DOWN -> {
+                                haptic(v)
+                                if (animationsOn()) v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90).start()
+                            }
+                            android.view.MotionEvent.ACTION_UP,
+                            android.view.MotionEvent.ACTION_CANCEL -> {
+                                if (animationsOn()) v.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+                                else { v.animate().cancel(); v.scaleX = 1f; v.scaleY = 1f }
+                            }
+                        }
+                        false
+                    }
                     (b.layoutParams as? LinearLayout.LayoutParams)?.let {
                         it.setMargins(dp(8), dp(4), 0, dp(4)); b.layoutParams = it
                     }
@@ -6297,7 +6695,6 @@ class MainActivity : Activity() {
     // - "clean" (Pulizia): solo Dettagli/Condividi/Sposta nel cestino.
     // - "trash" (Cestino): solo Ripristina/Dettagli/Elimina per sempre.
     private fun showFileMenu(f: File, menuContext: String = "file") {
-        haptic(content, android.view.HapticFeedbackConstants.LONG_PRESS)
         val ext = f.extension.lowercase(Locale.ROOT)
         val isZip = f.isFile && ext == "zip"
         val isApk = f.isFile && ext == "apk"
@@ -6329,36 +6726,35 @@ class MainActivity : Activity() {
                 items.add(t("details") to { details(f) })
                 items.add(t("share") to { shareFiles(listOf(f)) })
                 items.add(t("move_to_trash") to {
-                    thread {
-                        val ok = moveToTrash(f)
-                        runOnUiThread {
-                            overlay.removeAllViews(); hideFab(); checks.clear(); cleanSelectedPaths.clear()
-                            toast(if (ok) t("done") else t("share_fail")); startScan()
+                    val item = cleanItemByPath(f.absolutePath)
+                    fun doTrash() {
+                        beginOperation()
+                        thread {
+                            // P0: niente cestino Pulizia senza riverifica.
+                            val stale = item == null || !revalidateCleanItem(item)
+                            val ok = !stale && moveToTrash(f)
+                            endOperation()
+                            runOnUiThread {
+                                overlay.removeAllViews(); hideFab(); checks.clear(); cleanSelectedPaths.clear()
+                                toast(when {
+                                    ok -> t("done")
+                                    stale -> t("clean_stale_skipped")
+                                    else -> t("share_fail")
+                                }, stale)
+                                startScan()
+                            }
                         }
                     }
+                    if (item == null || item.keeper || !item.flagged) {
+                        dialog().setTitle(t("move_trash_q"))
+                            .setMessage(f.name + "\n\n" + t("clean_keeper_warn"))
+                            .setPositiveButton(t("move")) { _, _ -> doTrash() }
+                            .setNegativeButton(t("cancel"), null).show()
+                    } else doTrash()
                 })
             }
             "trash" -> {
-                items.add(t("restore_item") to {
-                    val destDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                    var dest = File(destDir, f.name); var i = 1
-                    while (dest.exists()) {
-                        dest = File(destDir, if (f.isDirectory || f.extension.isEmpty())
-                            "${f.name} ($i)" else "${f.nameWithoutExtension} ($i).${f.extension}")
-                        i++
-                    }
-                    val ok = try {
-                        if (f.renameTo(dest) && dest.exists() && !f.exists()) true
-                        else if (f.isFile) {
-                            f.inputStream().use { input -> dest.outputStream().use { input.copyTo(it) } }
-                            dest.exists() && dest.length() == f.length() && f.delete() && !f.exists()
-                        } else false
-                    } catch (e: Exception) { false }
-                    if (ok) {
-                        notifyMediaAdded(listOf(dest.absolutePath))
-                        invalidateCache(); toast(t("restored")); showTrash()
-                    } else toast(t("restore_fail"))
-                })
+                items.add(t("restore_item") to { restoreFromTrash(f) })
                 items.add(t("details") to { details(f) })
                 items.add(t("delete_forever") to { deleteForever() })
             }
@@ -6425,7 +6821,7 @@ class MainActivity : Activity() {
                 }
                 // 4) Gestione file
                 items.add((if (f.absolutePath in selected) t("deselect_item")
-                           else t("select_item")) to { toggleSelect(f) })
+                           else t("select_item")) to { toggleSelect(f, withHaptic = true) })
                 items.add(t("copy") to {
                     clipboard = listOf(f) to false; selected.clear()
                     tab = "file"; categoryFilter = null; searchActive = false
@@ -6534,14 +6930,19 @@ class MainActivity : Activity() {
             if (categoryFilter != null)
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                 else files.firstOrNull()?.parentFile ?: currentDir)
+        val selectionAtStart = selected.toSet()
         beginOperation()
         thread {
-            var dest = File(destDir, zipName); var i = 1
+            destDir.mkdirs()
+            var staging: File
+            do {
+                staging = File(destDir, ".krylo-zip-" + java.util.UUID.randomUUID() + ".part")
+            } while (SafeFileOps.existsNoFollow(staging))
+            var dest = File(destDir, zipName)
             var ok = false
             try {
-            while (dest.exists()) { dest = File(destDir, "${zipName.removeSuffix(".zip")} ($i).zip"); i++ }
             ok = try {
-                java.util.zip.ZipOutputStream(dest.outputStream().buffered(), zipCharset()).use { zip -> zip.setLevel(prefs.getInt("zip_level", 6))
+                java.util.zip.ZipOutputStream(staging.outputStream().buffered(), zipCharset()).use { zip -> zip.setLevel(prefs.getInt("zip_level", 6))
                     for (f in files) {
                         if (f.isDirectory) {
                             // Cartella: ricorsiva, percorsi relativi alla cartella stessa
@@ -6563,12 +6964,20 @@ class MainActivity : Activity() {
                             zip.closeEntry()
                         }
                     }
-                }; true
+                }
+                // Verifica CRC completa prima di commit e prima di
+                // eventuale delete-after-zip degli originali.
+                ArchiveZip.verifyAll(staging, zipCharset())
+                val committed = SafeFileOps.commitStagingToUnique(staging, destDir, zipName)
+                if (committed != null) dest = committed
+                committed != null
             } catch (e: Exception) { false }
+            if (!ok) SafeFileOps.deleteTree(staging)
+            if (ok) notifyMediaAdded(listOf(dest.absolutePath))
             if (ok && prefBool("delete_after_zip", false)) files.forEach { deleteForeverReal(it) }
             } catch (e: Exception) { } finally { endOperation() }
             runOnUiThread {
-                selected.clear()
+                selected.removeAll(selectionAtStart)
                 toast(if (ok && dest.exists() && dest.length() > 0)
                         "${t("done")}: ${dest.name} (${fmt(dest.length())}) → ${destDir.absolutePath}"
                       else if (!hasAccess()) t("perm_needed")
@@ -6578,76 +6987,167 @@ class MainActivity : Activity() {
             }
         }
     }
-    // Anti zip-bomb 1.4.5: copia con tetto totale sullo spazio libero
-    // (lascia 100 MB) e tetto voci; oltre, estrazione interrotta.
-    private var extractBudget = Long.MAX_VALUE
-    private var extractEntries = 0
-    private fun copyLimited(input: java.io.InputStream, out: File) {
+    // Anti zip-bomb: budget locale per operazione (mai globale: due
+    // estrazioni parallele non devono rubarsi budget/voci).
+    private fun copyLimited(input: java.io.InputStream, out: File, budget: LongArray) {
+        out.parentFile?.mkdirs()
+        if (SafeFileOps.existsNoFollow(out)) throw Exception("archive_conflict:" + out.name)
         out.outputStream().use { output ->
             val buf = ByteArray(65536)
             while (true) {
-                val n = input.read(buf); if (n <= 0) break
-                extractBudget -= n
-                if (extractBudget < 0) throw Exception("extract_too_big")
+                val n = input.read(buf); if (n < 0) break
+                if (n == 0) continue
+                budget[0] -= n
+                if (budget[0] < 0) throw Exception("extract_too_big")
                 output.write(buf, 0, n)
             }
+            output.flush()
+            try { output.channel.force(true) } catch (e: Exception) { }
         }
     }
+    private fun extractionConflicts(staging: File, destDir: File): List<String> {
+        if (SafeFileOps.existsNoFollow(destDir) && !destDir.isDirectory)
+            return listOf(destDir.name)
+        if (!destDir.isDirectory) return emptyList()
+        val conflicts = mutableListOf<String>()
+        staging.walkTopDown().forEach { child ->
+            if (child == staging) return@forEach
+            val rel = child.relativeTo(staging).path
+            val target = File(destDir, rel)
+            if (SafeFileOps.existsNoFollow(target) &&
+                !(child.isDirectory && target.isDirectory)) conflicts.add(rel)
+        }
+        return conflicts
+    }
+    private fun commitExtraction(staging: File, destDir: File): Boolean {
+        if (!SafeFileOps.existsNoFollow(destDir)) {
+            destDir.parentFile?.mkdirs()
+            return try {
+                java.nio.file.Files.move(staging.toPath(), destDir.toPath()); true
+            } catch (e: Exception) { false }
+        }
+        if (!destDir.isDirectory) return false
+        fun merge(src: File, dst: File): Boolean {
+            if (src.isDirectory) {
+                if (!dst.exists() && !dst.mkdirs()) return false
+                if (!dst.isDirectory) return false
+                var ok = true
+                src.listFiles()?.forEach { if (!merge(it, File(dst, it.name))) ok = false }
+                return ok
+            }
+            if (SafeFileOps.existsNoFollow(dst)) return false
+            dst.parentFile?.mkdirs()
+            return try {
+                java.nio.file.Files.move(src.toPath(), dst.toPath()); true
+            } catch (e: Exception) { false }
+        }
+        val ok = merge(staging, destDir)
+        if (ok) SafeFileOps.deleteTree(staging)
+        return ok
+    }
     private fun extractZipTo(zipFile: File, destDir: File) {
+        val selectionAtStart = selected.toSet()
         beginOperation()
         thread {
             var count = 0
             var ok = false
             var tooBig = false
             var extractError: String? = null
+            var conflicts: List<String> = emptyList()
+            val parent = destDir.parentFile ?: Environment.getExternalStorageDirectory()
+            var staging: File? = null
             try {
-            ok = try {
-                destDir.mkdirs()
-                extractEntries = 0
-                val free = try { destDir.usableSpace } catch (e: Exception) { Long.MAX_VALUE }
-                extractBudget = if (free > 0) maxOf(0L, free - 100L * 1024 * 1024) else Long.MAX_VALUE
+                parent.mkdirs()
+                var candidate: File
+                do {
+                    candidate = File(parent, ".krylo-extract-" +
+                        java.util.UUID.randomUUID() + ".part")
+                } while (SafeFileOps.existsNoFollow(candidate))
+                staging = candidate.apply { mkdirs() }
+                val free = try { parent.usableSpace } catch (e: Exception) { 0L }
+                val budget = longArrayOf(
+                    if (free > 100L * 1024 * 1024) free - 100L * 1024 * 1024 else 0L)
+                val entries = intArrayOf(0)
                 val lowerName = zipFile.name.lowercase(Locale.ROOT)
-                if (lowerName.endsWith(".tar.gz") || lowerName.endsWith(".tgz") || lowerName.endsWith(".tar") || lowerName.endsWith(".gz")) {
-                    count = extractTarGz(zipFile, destDir)
-                    count >= 0
+                if (lowerName.endsWith(".tar.gz") || lowerName.endsWith(".tgz") ||
+                    lowerName.endsWith(".tar") || lowerName.endsWith(".gz")) {
+                    count = extractTarGz(zipFile, staging, budget, entries)
+                    ok = count >= 0
                 } else {
                     for (entry in ArchiveZip.list(zipFile, zipCharset())) {
-                        if (++extractEntries > 20000) throw Exception("extract_too_big")
-                        val out = File(destDir, entry.name)
-                        if (isInsideDir(destDir, out)) {
-                            if (entry.isDirectory) out.mkdirs()
-                            else { out.parentFile?.mkdirs(); ArchiveZip.open(zipFile, entry).use { copyLimited(it, out) }; count++ }
+                        if (++entries[0] > 20000) throw Exception("extract_too_big")
+                        val out = File(staging, entry.name)
+                        if (!isInsideDir(staging, out)) continue
+                        if (entry.isDirectory) out.mkdirs()
+                        else {
+                            // open(maxBytes) + lettura a EOF = CRC verificato.
+                            ArchiveZip.open(zipFile, entry, budget[0]).use {
+                                copyLimited(it, out, budget)
+                            }
+                            count++
                         }
                     }
-                    true
+                    ok = true
                 }
-            } catch (e: Exception) { tooBig = e.message == "extract_too_big"; extractError = if (tooBig) null else archiveErrorText(e); false }
-            if (ok) restoreconIfNeeded(destDir)
-            } catch (e: Exception) { } finally { endOperation() }
+                if (ok) {
+                    conflicts = extractionConflicts(staging, destDir)
+                    if (conflicts.isNotEmpty()) ok = false
+                    else ok = commitExtraction(staging, destDir)
+                }
+                if (ok) {
+                    restoreconIfNeeded(destDir)
+                    notifyMediaAdded(listOf(destDir.absolutePath))
+                }
+            } catch (e: Exception) {
+                tooBig = e.message == "extract_too_big" ||
+                    (e.message?.startsWith("zip_entry_too_big") == true)
+                if (e.message?.startsWith("archive_conflict:") == true)
+                    conflicts = listOf(e.message!!.removePrefix("archive_conflict:"))
+                extractError = if (tooBig || conflicts.isNotEmpty()) null
+                    else archiveErrorText(e)
+                ok = false
+            } finally {
+                // Staging mai committato = parziale da rimuovere; se il
+                // commit merge è fallito a metà, i file già spostati sono
+                // integri e lo staging residuo viene comunque pulito.
+                staging?.let { if (SafeFileOps.existsNoFollow(it)) SafeFileOps.deleteTree(it) }
+                endOperation()
+            }
             runOnUiThread {
-                selected.clear()
-                toast(if (ok) "${t("done")}: $count ${t("files_word")} → ${displayFolderName(destDir)}" else if (tooBig) t("extract_too_big") else (extractError ?: t("share_fail")), tooBig || extractError != null)
+                selected.removeAll(selectionAtStart)
+                if (conflicts.isNotEmpty()) {
+                    dialog().setTitle(t("archive_conflicts"))
+                        .setMessage(t("archive_conflict_msg") +
+                            conflicts.take(20).joinToString("\n") +
+                            if (conflicts.size > 20) "\n…" else "")
+                        .setPositiveButton("OK", null).show()
+                } else {
+                    toast(if (ok) "${t("done")}: $count ${t("files_word")} → ${displayFolderName(destDir)}"
+                        else if (tooBig) t("extract_too_big")
+                        else (extractError ?: t("share_fail")),
+                        tooBig || extractError != null)
+                }
                 refresh(true)
             }
         }
     }
 
-    private fun extractTarGz(file: File, destDir: File): Int {
+    private fun extractTarGz(file: File, destDir: File, budget: LongArray,
+        entries: IntArray): Int {
         val lower = file.name.lowercase(Locale.ROOT)
         val pipe = prefBool("pipe_targz", true)
-        // .gz singolo (non tar): decomprimi il file
         if (lower.endsWith(".gz") && !lower.endsWith(".tar.gz")) {
             val out = File(destDir, file.name.removeSuffix(".gz").removeSuffix(".GZ"))
             if (!isInsideDir(destDir, out)) return -1
             java.util.zip.GZIPInputStream(file.inputStream().buffered()).use { input ->
-                copyLimited(input, out)
+                copyLimited(input, out, budget)
             }
             return 1
         }
         if (!pipe && (lower.endsWith(".tar.gz") || lower.endsWith(".tgz"))) {
             val out = File(destDir, file.nameWithoutExtension + ".tar")
             java.util.zip.GZIPInputStream(file.inputStream().buffered()).use { input ->
-                copyLimited(input, out)
+                copyLimited(input, out, budget)
             }
             return 1
         }
@@ -6665,24 +7165,30 @@ class MainActivity : Activity() {
                 var name = field(0, 100)
                 val prefix = field(345, 155)
                 if (prefix.isNotEmpty()) name = "$prefix/$name"
-                val size = field(124, 12).toLongOrNull(8) ?: 0L
+                val size = field(124, 12).toLongOrNull(8) ?: -1L
+                if (size < 0) throw Exception("archive_invalid")
                 val type = header[156].toInt().toChar()
                 val out = File(destDir, name)
                 val safe = isInsideDir(destDir, out)
                 if (type == '5' || name.endsWith("/")) { if (safe) out.mkdirs() }
                 else if (type == '0' || type == '\u0000') {
                     if (safe) {
-                        if (++extractEntries > 20000) throw Exception("extract_too_big")
+                        if (++entries[0] > 20000) throw Exception("extract_too_big")
+                        if (size > budget[0]) throw Exception("extract_too_big")
                         out.parentFile?.mkdirs()
+                        if (SafeFileOps.existsNoFollow(out))
+                            throw Exception("archive_conflict:" + name)
                         out.outputStream().use { output ->
                             var remaining = size; val buf = ByteArray(65536)
                             while (remaining > 0) {
                                 val n = input.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
-                                if (n <= 0) break
-                                extractBudget -= n
-                                if (extractBudget < 0) throw Exception("extract_too_big")
+                                if (n <= 0) throw Exception("archive_invalid")
+                                budget[0] -= n
+                                if (budget[0] < 0) throw Exception("extract_too_big")
                                 output.write(buf, 0, n); remaining -= n
                             }
+                            output.flush()
+                            try { output.channel.force(true) } catch (e: Exception) { }
                         }
                         count++
                     } else skipFully(input, size)
@@ -6832,17 +7338,25 @@ class MainActivity : Activity() {
         toast(t("opening_archive"))
         thread {
             val tmpDir = File(externalCacheDir ?: cacheDir, "krylo-archive").apply { mkdirs() }
-            val out = File(tmpDir, File(entryName).name)
+            var out: File? = null
             var openError: String? = null
             val ok = try {
                 val e = ArchiveZip.list(zipFile, zipCharset()).firstOrNull { it.name == entryName }
                 if (e == null) false else {
-                    ArchiveZip.open(zipFile, e).use { input -> out.outputStream().use { input.copyTo(it) } }
-                    true
+                    val free = try { tmpDir.usableSpace } catch (ex: Exception) { 0L }
+                    val cap = minOf(4L * 1024 * 1024 * 1024,
+                        if (free > 100L * 1024 * 1024) free - 100L * 1024 * 1024 else 0L)
+                    out = ArchiveZip.open(zipFile, e, cap).use { input ->
+                        SafeFileOps.writeStreamToUnique(input, tmpDir,
+                            safeIncomingName(File(entryName).name), cap)
+                    }
+                    out != null
                 }
             } catch (e: Exception) { openError = archiveErrorText(e); false }
             runOnUiThread {
-                if (ok && out.exists()) openFile(out) else toast(openError ?: t("share_fail"), openError != null)
+                val opened = out
+                if (ok && opened != null && opened.exists()) openFile(opened)
+                else toast(openError ?: t("extract_too_big"), true)
             }
         }
     }
@@ -6882,15 +7396,8 @@ class MainActivity : Activity() {
             var count = 0; var total = 0L
             var verifyError: String? = null
             val ok = try {
-                for (e in ArchiveZip.list(zipFile, zipCharset())) {
-                    if (!e.isDirectory) {
-                        ArchiveZip.open(zipFile, e).use { input ->
-                            val buf = ByteArray(8192)
-                            while (input.read(buf) > 0) { }
-                        }
-                        count++; total += e.size
-                    }
-                }; true
+                val result = ArchiveZip.verifyAll(zipFile, zipCharset())
+                count = result.entries; total = result.bytes; true
             } catch (e: Exception) { verifyError = archiveErrorText(e); false }
             runOnUiThread {
                 dialog().setTitle(t("verify_zip"))
@@ -6984,6 +7491,14 @@ class MainActivity : Activity() {
     // ---------- PULIZIA ----------
     private fun showCleanHome() {
         overlay.removeAllViews(); hideFab(); checks.clear(); cleanSelectedPaths.clear()
+        // P0: risultati vecchi o con soglie cambiate non si riusano.
+        // Scadenza breve (10 minuti); comunque ogni spostamento nel
+        // cestino riverifica snapshot/hash subito prima (vedi sotto).
+        val scanAge = System.currentTimeMillis() - lastScanAt
+        if (lastScan != null && (scanAge > 10 * 60 * 1000L ||
+                lastScanBigMb != bigFileMb || lastScanOldDays != oldDays)) {
+            lastScan = null; lastScanAt = 0L
+        }
         lastScan?.let { showResults(it, cleanGroup); return }
         content.removeAllViews()
         if (!hasAccess()) { permissionCard(); return }
@@ -7004,6 +7519,8 @@ class MainActivity : Activity() {
         content.addView(c)
         thread {
             val results = scan(); lastScan = results
+            lastScanAt = System.currentTimeMillis()
+            lastScanBigMb = bigFileMb; lastScanOldDays = oldDays
             runOnUiThread { if (tab == "pulizia") showResults(results, cleanGroup) }
         }
     }
@@ -7032,12 +7549,27 @@ class MainActivity : Activity() {
             if (seenPaths.add(key)) all.add(f)
         }
         val flagged = LinkedHashMap<String, Found>()
-        fun flag(f: File, reason: String, duplicate: Boolean = false) {
+        fun snapshot(f: File) = f.length() to f.lastModified()
+        fun flag(f: File, reason: String, duplicate: Boolean = false,
+                 keeper: File? = null, duplicateHash: String? = null) {
             val prev = flagged[f.absolutePath]
+            val (size, mtime) = snapshot(f)
             flagged[f.absolutePath] = when {
-                prev == null -> Found(f, reason, flagged = true, duplicate = duplicate)
-                duplicate && !prev.duplicate ->
-                    Found(f, reason + " \u2022 " + prev.reason, flagged = true, duplicate = true)
+                prev == null -> Found(
+                    f, reason, flagged = true, duplicate = duplicate,
+                    scanSize = size, scanMtime = mtime,
+                    keeperPath = keeper?.absolutePath,
+                    keeperSize = keeper?.length() ?: -1L,
+                    keeperMtime = keeper?.lastModified() ?: -1L,
+                    duplicateHash = duplicateHash)
+                duplicate && !prev.duplicate -> prev.copy(
+                    reason = reason + " \u2022 " + prev.reason,
+                    flagged = true, duplicate = true,
+                    scanSize = size, scanMtime = mtime,
+                    keeperPath = keeper?.absolutePath,
+                    keeperSize = keeper?.length() ?: -1L,
+                    keeperMtime = keeper?.lastModified() ?: -1L,
+                    duplicateHash = duplicateHash)
                 else -> prev
             }
         }
@@ -7066,17 +7598,32 @@ class MainActivity : Activity() {
         }
         // Duplicati certi: contenuto identico SHA-256, copia da tenere
         // scelta per cartella/nome (originale), non il piu' recente a caso.
-        for ((dup, keeper) in DuplicateFinder.findDuplicates(all)) {
+        val duplicatePairs = DuplicateFinder.findDuplicates(all)
+        val keeperPaths = duplicatePairs.map { it.second.absolutePath }.toSet()
+        for ((dup, keeper) in duplicatePairs) {
             val where = keeper.parentFile?.name ?: ""
+            // Hash completo allo scan: prima del cestino duplicato e
+            // keeper devono risultare ancora identici a questo hash.
+            val hash = DuplicateFinder.fullHashStable(dup)
             flag(dup, "${t("certain_duplicate")} ${keeper.name}" +
                 (if (where.isNotEmpty()) " ($where)" else "") +
-                " (${t("identical_content")}, SHA-256)", duplicate = true)
+                " (${t("identical_content")}, SHA-256)", duplicate = true,
+                keeper = keeper, duplicateHash = hash)
         }
         // Tutto il resto per categoria completa, come chiesto da Stefano:
         // ma non e' "recuperabile", e' solo analizzato (header onesto).
         val rest = all.filter { it.absolutePath !in flagged && it.length() > 0 }
-            .map { Found(it, "${t("in_category")} ${cleanCategory(Found(it, ""))}") }
-        val flaggedSorted = flagged.values.sortedByDescending { it.file.length() }
+            .map {
+                Found(it, "${t("in_category")} ${cleanCategory(Found(it, ""))}",
+                    scanSize = it.length(), scanMtime = it.lastModified(),
+                    keeper = it.absolutePath in keeperPaths)
+            }
+        // Anche un keeper segnalato per altro motivo (es. pesante) resta
+        // marcato keeper: "Seleziona segnalati" non deve includerlo.
+        val flaggedMarked = flagged.values.map {
+            if (it.file.absolutePath in keeperPaths && !it.keeper) it.copy(keeper = true) else it
+        }
+        val flaggedSorted = flaggedMarked.sortedByDescending { it.file.length() }
         val restSorted = rest.sortedByDescending { it.file.length() }
         val combined = flaggedSorted + restSorted
         scanTruncated = combined.size > 10_000
@@ -7166,13 +7713,13 @@ class MainActivity : Activity() {
             texts.addView(label(item.file.parent ?: "", 12f, muted).apply { maxLines = 1 })
             row.addView(texts, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT).apply { weight = 1f })
             row.addView(dotsButton(item.file, "clean"))
-            fun toggle() {
+            fun toggle(withHaptic: Boolean = true) {
                 val on = !(cb.tag as Boolean); cb.tag = on
                 if (on) cleanSelectedPaths.add(item.file.absolutePath)
                 else cleanSelectedPaths.remove(item.file.absolutePath)
                 cb.text = if (on) "●" else "○"
                 cb.setTextColor(if (on) gold else muted)
-                haptic(row)
+                if (withHaptic) haptic(row)
                 cleanSelectionBar(results, group, shown)
             }
             pressFeedback(row)
@@ -7181,7 +7728,7 @@ class MainActivity : Activity() {
             // File. Anteprima zoom resta sulla miniatura, opzioni da \u22ee.
             row.setOnLongClickListener {
                 haptic(row, android.view.HapticFeedbackConstants.LONG_PRESS)
-                toggle()
+                toggle(withHaptic = false)
                 true
             }
             return row
@@ -7220,13 +7767,17 @@ class MainActivity : Activity() {
         if (isVideoFile(item.file)) {
             val videos = shown.filter { isVideoFile(it.file) && it.file.exists() }
                 .map { it.file }
-            playVideo(item.file, videos.ifEmpty { listOf(item.file) }) { trashed ->
-                lastScan = lastScan?.filter { it.file.absolutePath != trashed.absolutePath }
-                cleanSelectedPaths.remove(trashed.absolutePath)
-                invalidateCache()
-                if (tab == "pulizia" && lastScan != null)
-                    showResults(lastScan!!, cleanGroup, preserveSelection = true)
-            }
+            playVideo(item.file, videos.ifEmpty { listOf(item.file) },
+                onTrashed = { trashed ->
+                    lastScan = lastScan?.filter { it.file.absolutePath != trashed.absolutePath }
+                    cleanSelectedPaths.remove(trashed.absolutePath)
+                    invalidateCache()
+                    if (tab == "pulizia" && lastScan != null)
+                        showResults(lastScan!!, cleanGroup, preserveSelection = true)
+                },
+                beforeTrash = { f ->
+                    cleanItemByPath(f.absolutePath)?.let { revalidateCleanItem(it) } ?: false
+                })
             return
         }
         // Swipe tra le immagini della stessa categoria Pulizia; per gli
@@ -7398,10 +7949,47 @@ class MainActivity : Activity() {
             }
         }
     }
+    /**
+     * P0 risultati stantii: riverifica subito prima del cestino.
+     * - file esistente, size/mtime identici allo snapshot di scansione;
+     * - duplicato: keeper ancora presente, invariato, e hash completi di
+     *   duplicato e keeper ancora uguali all'hash di scansione;
+     * - soglie Pulizia invariate dalla scansione.
+     * Chiamare da thread (hash su file grandi).
+     */
+    private fun revalidateCleanItem(item: Found): Boolean {
+        return try {
+            if (lastScanBigMb != -1 &&
+                (lastScanBigMb != bigFileMb || lastScanOldDays != oldDays)) return false
+            val f = item.file
+            if (!f.isFile) return false
+            if (item.scanSize < 0 || f.length() != item.scanSize ||
+                f.lastModified() != item.scanMtime) return false
+            if (item.duplicate) {
+                val keeperPath = item.keeperPath ?: return false
+                val keeper = File(keeperPath)
+                if (!keeper.isFile) return false
+                if (keeper.length() != item.keeperSize ||
+                    keeper.lastModified() != item.keeperMtime) return false
+                val expected = item.duplicateHash ?: return false
+                if (DuplicateFinder.fullHashStable(f) != expected) return false
+                if (DuplicateFinder.fullHashStable(keeper) != expected) return false
+            }
+            true
+        } catch (e: Exception) { false }
+    }
+    private fun cleanItemByPath(path: String): Found? =
+        lastScan?.firstOrNull { it.file.absolutePath == path }
+
     private fun cleanSelectionBar(results: List<Found>, group: String?, shown: List<Found>) {
         if (shown.isEmpty()) { overlay.removeAllViews(); hideFab(); return }
         val selCount = shown.count { it.file.absolutePath in cleanSelectedPaths }
-        val allSelected = selCount == shown.size
+        // P0: "Seleziona tutto" in Pulizia includeva keeper e file non
+        // segnalati. Ora seleziona solo i segnalati, keeper esclusi;
+        // la selezione manuale resta possibile con avviso in conferma.
+        val flaggedShown = shown.filter { it.flagged && !it.keeper }
+        val allFlaggedSelected = flaggedShown.isNotEmpty() &&
+            flaggedShown.all { it.file.absolutePath in cleanSelectedPaths }
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             background = rounded(cardBg, 16); setPadding(dp(12), dp(8), dp(12), dp(8))
@@ -7411,10 +7999,10 @@ class MainActivity : Activity() {
             maxLines = 1
         }, lp(ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(8) })
         bar.addView(btn(
-            if (allSelected) t("deselect_all") else t("select_all"), accentSoft, ink) {
-            val target = !allSelected
-            if (target) cleanSelectedPaths.addAll(shown.map { it.file.absolutePath })
-            else cleanSelectedPaths.removeAll(shown.map { it.file.absolutePath }.toSet())
+            if (allFlaggedSelected) t("deselect_flagged") else t("select_flagged"), accentSoft, ink) {
+            if (flaggedShown.isEmpty()) return@btn
+            if (!allFlaggedSelected) cleanSelectedPaths.addAll(flaggedShown.map { it.file.absolutePath })
+            else cleanSelectedPaths.removeAll(flaggedShown.map { it.file.absolutePath }.toSet())
             for ((cb, item) in checks) {
                 val on = item.file.absolutePath in cleanSelectedPaths
                 cb.tag = on; cb.text = if (on) "●" else "○"
@@ -7424,6 +8012,7 @@ class MainActivity : Activity() {
         }.apply {
             textSize = 13f; minHeight = dp(44); maxLines = 1
             setPadding(dp(6), dp(8), dp(6), dp(8))
+            alpha = if (flaggedShown.isEmpty()) 0.45f else 1f
         }, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT).apply { weight = 1f; rightMargin = dp(8) })
         bar.addView(btn(t("move_to_trash"), gold, onGold) { moveCheckedToTrash(shown) }.apply {
             textSize = 13f; minHeight = dp(44); maxLines = 1
@@ -7468,61 +8057,86 @@ class MainActivity : Activity() {
         return dir
     }
     private fun migrateTrash(from: File, to: File): Boolean {
+        // P0: stesso spostamento sicuro del cestino (lock, nome libero
+        // senza sovrascrivere, copia ricorsiva verificata, niente
+        // parziali con nome definitivo). Le cartelle non vengono più
+        // ricreate vuote né i file verificati solo per lunghezza.
         var ok = true
         for (f in from.listFiles() ?: return true) {
-            var dest = File(to, f.name); var i = 1
-            while (dest.exists()) {
-                dest = File(to, if (f.isDirectory || f.extension.isEmpty())
-                    "${f.name} ($i)" else "${f.nameWithoutExtension} ($i).${f.extension}")
-                i++
-            }
-            val moved = try {
-                if (f.renameTo(dest) && dest.exists() && !f.exists()) true
-                else if (f.isDirectory) {
-                    dest.mkdirs() && migrateTrash(f, dest) && (f.listFiles()?.isEmpty() == true) && f.delete()
-                } else {
-                    f.inputStream().use { input -> dest.outputStream().use { input.copyTo(it) } }
-                    dest.exists() && dest.length() == f.length() && f.delete() && !f.exists()
-                }
-            } catch (e: Exception) { false }
-            if (!moved) ok = false
+            if (SafeFileOps.moveToUnique(f, to, f.name) == null) ok = false
         }
         return ok
     }
     private fun moveToTrash(file: File): Boolean {
-        if (!file.exists()) return false
-        var dest = File(trashDir(), file.name); var i = 1
-        while (dest.exists()) {
-            dest = File(trashDir(), if (file.extension.isEmpty())
-                "${file.name} ($i)" else "${file.nameWithoutExtension} ($i).${file.extension}")
-            i++
-        }
+        if (!SafeFileOps.existsNoFollow(file)) return false
         val originalPath = file.absolutePath
-        val ok = try {
-            if (file.renameTo(dest) && dest.exists() && !file.exists()) true
-            else {
-                file.inputStream().use { input -> dest.outputStream().use { input.copyTo(it) } }
-                val okCopy = dest.exists() && dest.length() == file.length()
-                okCopy && file.delete() && !file.exists()
-            }
-        } catch (e: Exception) { false }
+        // P0: scelta nome + commit sotto lock in SafeFileOps; collisioni
+        // con un altro spostamento simultaneo non sovrascrivono nulla e
+        // una copia parziale non resta mai con nome definitivo.
+        val dest = SafeFileOps.moveToUnique(file, trashDir(), file.name)
+        val ok = dest != null && !SafeFileOps.existsNoFollow(file)
         // Il file non e' piu' al percorso originale: via la riga
         // MediaStore, cosi' galleria/altri manager non lo vedono piu'.
         if (ok) notifyMediaRemoved(listOf(originalPath))
         return ok
     }
+    /** Ripristino dal cestino in Download, sicuro e fuori dal thread UI. */
+    private fun restoreFromTrash(f: File) {
+        beginOperation()
+        thread {
+            var dest: File? = null
+            var ok = false
+            withFileOperationLock {
+                val destDir = Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOWNLOADS)
+                dest = SafeFileOps.moveToUnique(f, destDir, f.name)
+                ok = dest != null && !SafeFileOps.existsNoFollow(f)
+            }
+            endOperation()
+            runOnUiThread {
+                if (ok && dest != null) {
+                    notifyMediaAdded(listOf(dest.absolutePath))
+                    invalidateCache(); toast(t("restored"))
+                } else toast(t("restore_fail"))
+                showTrash()
+            }
+        }
+    }
     private fun moveCheckedToTrash(shown: List<Found>) {
         val sel = shown.filter { it.file.absolutePath in cleanSelectedPaths }
         if (sel.isEmpty()) { toast(t("select_one")); return }
+        // P0: selezione manuale di keeper/non segnalati = avviso esplicito.
+        val risky = sel.any { it.keeper || !it.flagged }
+        val message = "${sel.size} ${t("files_word")}, " +
+            "${fmt(sel.sumOf { it.file.length() })}. ${t("restore_note")}" +
+            if (risky) "\n\n" + t("clean_keeper_warn") else ""
         dialog().setTitle(t("move_trash_q"))
-            .setMessage("${sel.size} ${t("files_word")}, ${fmt(sel.sumOf { it.file.length() })}. ${t("restore_note")}")
+            .setMessage(message)
             .setPositiveButton(t("move")) { _, _ ->
+                val cleanSelectionAtStart = cleanSelectedPaths.toSet()
                 beginOperation()
                 thread {
                     var moved = 0
-                    try { for (item in sel) if (moveToTrash(item.file)) moved++ } finally { endOperation() }
-                    selected.clear()
-                    runOnUiThread { overlay.removeAllViews(); hideFab(); checks.clear(); cleanSelectedPaths.clear(); toast("$moved ${t("moved_trash")}"); startScan() }
+                    var stale = 0
+                    withFileOperationLock {
+                    try {
+                        for (item in sel) {
+                            // Riverifica immediatamente prima: se il file
+                            // (o il keeper) è cambiato dopo l'analisi, non
+                            // si cestina sulla base di dati vecchi.
+                            if (!revalidateCleanItem(item)) { stale++; continue }
+                            if (moveToTrash(item.file)) moved++ else stale++
+                        }
+                    } finally { endOperation() }
+                    }
+                    runOnUiThread {
+                        selected.removeAll(sel.map { it.file.absolutePath }.toSet())
+                        overlay.removeAllViews(); hideFab(); checks.clear()
+                        cleanSelectedPaths.removeAll(cleanSelectionAtStart)
+                        toast("$moved ${t("moved_trash")}")
+                        if (stale > 0) toast(t("clean_stale_skipped"), true)
+                        startScan()
+                    }
                 }
             }.setNegativeButton(t("cancel"), null).show()
     }
@@ -7567,21 +8181,7 @@ class MainActivity : Activity() {
             }
             row.setOnClickListener {
                 haptic(row)
-                val destDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                var dest = File(destDir, f.name); var i = 1
-                while (dest.exists()) { dest = File(destDir, "${f.nameWithoutExtension} ($i).${f.extension}"); i++ }
-
-                val okRestore = try {
-                    if (f.renameTo(dest) && dest.exists() && !f.exists()) true
-                    else if (f.isFile) {
-                        f.inputStream().use { input -> dest.outputStream().use { input.copyTo(it) } }
-                        dest.exists() && dest.length() == f.length() && f.delete() && !f.exists()
-                    } else false
-                } catch (e: Exception) { false }
-                if (okRestore) {
-                    notifyMediaAdded(listOf(dest.absolutePath))
-                    invalidateCache(); toast(t("restored")); showTrash()
-                } else toast(t("restore_fail"))
+                restoreFromTrash(f)
             }
             content.addView(rowWrap)
         }
@@ -7857,13 +8457,22 @@ class MainActivity : Activity() {
         sectionTitle(t("permissions"))
         settingRow(t("perm_card") + if (hasAccess()) " \u2713" else "",
             if (hasAccess()) t("perm_already") else t("perm_card_sub")) {
-            if (hasAccess()) toast(t("perm_already")) else requestAccess()
+            when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> requestAccess()
+                hasAccess() -> try {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:$packageName")))
+                } catch (e: Exception) { toast(t("perm_already")) }
+                else -> requestAccess()
+            }
         }
         settingRow(if (canInstall()) t("install_perm_on") else t("install_perm_off"),
             t("install_perm_sub")) {
-            if (canInstall()) toast(t("perm_already"))
-            else try {
-                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                    startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName")))
+                else startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.parse("package:$packageName")))
             } catch (e: Exception) { toast(t("install_perm_off")) }
         }
@@ -7872,8 +8481,14 @@ class MainActivity : Activity() {
             android.content.pm.PackageManager.PERMISSION_GRANTED
         settingRow(if (notifGranted) t("notif_on") else t("notif_off"),
             t("notif_ops_sub")) {
-            if (notifGranted) toast(t("perm_already"))
-            else requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 42)
+            try {
+                startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+            } catch (e: Exception) {
+                if (!notifGranted && Build.VERSION.SDK_INT >= 33)
+                    requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 42)
+                else toast(t("perm_already"))
+            }
         }
         sectionTitle("ROOT")
         settingRow(t("root_status") + ": " + rootStatusLabel(),
@@ -7885,8 +8500,7 @@ class MainActivity : Activity() {
             val labels = listOf(t("root_su"), t("root_shizuku"), t("root_sui"))
                 .mapIndexed { i, label -> if (types[i] == accessType()) "✓ $label" else label }
             sheetMenu(t("root_access_type"), labels) { w ->
-                prefs.edit().putString("root_access_type", types[w])
-                    .putBoolean("root_ops", true).apply()
+                prefs.edit().putString("root_access_type", types[w]).apply()
                 rootListCache.clear(); folderCountCache.clear()
                 if (types[w] == "su") showSettings() else requestShizukuPermission()
                 if (tab == "impostazioni") showSettings()
@@ -7895,11 +8509,11 @@ class MainActivity : Activity() {
         toggleRow(t("root_ops_t"), t("root_ops_sub"), "root_ops", false)
         toggleRow(t("root_data_t"), t("root_data_sub"), "root_data", false)
         settingRow(t("root_explore_data"), t("root_explore_sub")) {
-            if (!prefBool("root_ops", false)) toast(t("root_enable_first"))
+            if (!prefBool("root_ops", false) || !prefBool("root_data", false)) toast(t("root_enable_first"))
             else { currentDir = File("/storage/emulated/0/Android/data"); showTab("file") }
         }
         settingRow(t("root_explore_obb"), t("root_explore_sub")) {
-            if (!prefBool("root_ops", false)) toast(t("root_enable_first"))
+            if (!prefBool("root_ops", false) || !prefBool("root_data", false)) toast(t("root_enable_first"))
             else { currentDir = File("/storage/emulated/0/Android/obb"); showTab("file") }
         }
         toggleRow(t("root_selinux"), t("root_selinux_sub"), "root_selinux", false)
@@ -7961,6 +8575,7 @@ class MainActivity : Activity() {
     private fun restoreconIfNeeded(dest: File) {
         if (!prefBool("root_selinux", false)) return
         val path = dest.absolutePath
+        if (!privilegedAllowedFor(path)) return
         val protected = (path.startsWith("/data/") && !path.startsWith("/data/media/")) ||
             path.startsWith("/system/") || path.startsWith("/sys/") ||
             path.contains("/Android/data/") || path.contains("/Android/obb/") ||
@@ -7990,6 +8605,37 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 28) info.longVersionCode
         else @Suppress("DEPRECATION") info.versionCode.toLong()
     } catch (e: Exception) { 0L }
+    /**
+     * P0: digest SHA-256 dei certificati di firma. L'APK di aggiornamento
+     * deve avere esattamente gli stessi certificati dell'app installata,
+     * altrimenti è di un altro canale (beta debug vs stable release) e
+     * Android lo rifiuterebbe dopo il download.
+     */
+    private fun signingCertDigests(packageName: String, archivePath: String?): Set<String>? {
+        return try {
+            val flags = if (Build.VERSION.SDK_INT >= 28)
+                android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+            else @Suppress("DEPRECATION") android.content.pm.PackageManager.GET_SIGNATURES
+            val info = (if (archivePath != null)
+                packageManager.getPackageArchiveInfo(archivePath, flags)
+            else packageManager.getPackageInfo(packageName, flags))
+                ?: return null
+            val certs: List<ByteArray> = if (Build.VERSION.SDK_INT >= 28) {
+                val signing = info.signingInfo ?: return null
+                val signers = if (signing.hasMultipleSigners())
+                    signing.apkContentsSigners else signing.signingCertificateHistory
+                signers?.map { it.toByteArray() } ?: return null
+            } else {
+                @Suppress("DEPRECATION")
+                info.signatures?.map { it.toByteArray() } ?: return null
+            }
+            if (certs.isEmpty()) return null
+            certs.map { bytes ->
+                java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+                    .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            }.toSet()
+        } catch (e: Exception) { null }
+    }
     private fun kryloVersionLabel() =
         "Krylo Manager " + installedVersionName() + " — " + t("upd_channel")
 
@@ -8087,10 +8733,15 @@ class MainActivity : Activity() {
             // Se una release piu' recente esiste ma i suoi asset non si
             // sono potuti leggere, non dire "aggiornato": e' un errore.
             val installed = installedVersionCode()
+            val channel = if (STABLE_CHANNEL) UpdateLogic.Channel.STABLE
+                else UpdateLogic.Channel.BETA
             val newerUnreadable = withAssets.any { rel ->
                 val code = UpdateLogic.extractVersionCode(rel.body)
-                code != null && code.toLong() > installed &&
-                    UpdateLogic.chooseApkAsset(rel) == null
+                // Solo il proprio canale: una stable più recente non è
+                // un errore per la beta (P0 separazione canali).
+                UpdateLogic.releaseChannel(rel) == channel &&
+                    code != null && code.toLong() > installed &&
+                    UpdateLogic.chooseApkAsset(rel, channel) == null
             }
             if (newerUnreadable) throw Exception("asset non leggibili")
             return withAssets
@@ -8122,7 +8773,10 @@ class MainActivity : Activity() {
             try {
                 val releases = fetchReleasesWithFallback()
                 candidate = UpdateLogic.findUpdate(
-                    releases, installedVersionCode(), installedVersionName())
+                    releases, installedVersionCode(), installedVersionName(),
+                    // P0: mai incrociare i canali beta/stable.
+                    if (STABLE_CHANNEL) UpdateLogic.Channel.STABLE
+                    else UpdateLogic.Channel.BETA)
                 // Throttle solo dopo un controllo riuscito: offline al
                 // primo avvio non deve bloccare il controllo per 24h.
                 prefs.edit().putLong("update_last_check", System.currentTimeMillis()).apply()
@@ -8250,10 +8904,14 @@ class MainActivity : Activity() {
                 val safeName = safeIncomingName(cand.asset.name, "Krylo-Manager-update.apk")
                     .let { if (it.lowercase(Locale.ROOT).endsWith(".apk")) it else "$it.apk" }
                 dest = File(dir, safeName)
-                part = File(dir, safeName + ".part")
-                if (part.exists()) part.delete()
+                part = File(dir, ".krylo-update-" + java.util.UUID.randomUUID() + ".part")
                 val conn = httpsGet(cand.asset.url, "application/octet-stream")
                 val total = if (cand.asset.size > 0) cand.asset.size else conn.contentLengthLong
+                val usable = try { dir.usableSpace } catch (e: Exception) { 0L }
+                val downloadCap = minOf(500L * 1024 * 1024,
+                    if (usable > 64L * 1024 * 1024) usable - 64L * 1024 * 1024 else 0L,
+                    if (total > 0) total else Long.MAX_VALUE)
+                if (downloadCap <= 0) throw Exception("SIZE")
                 var done = 0L
                 var lastPct = -1
                 conn.inputStream.use { input ->
@@ -8263,8 +8921,9 @@ class MainActivity : Activity() {
                             if (updateDownloadCancelled) throw InterruptedException("cancelled")
                             val n = input.read(buf)
                             if (n < 0) break
-                            out.write(buf, 0, n)
                             done += n
+                            if (done > downloadCap) throw Exception("SIZE")
+                            out.write(buf, 0, n)
                             if (total > 0) {
                                 val pct = (done * 100 / total).toInt().coerceIn(0, 100)
                                 if (pct != lastPct) {
@@ -8295,16 +8954,22 @@ class MainActivity : Activity() {
                 if (info == null || info.packageName != packageName ||
                     archiveCode <= installedVersionCode())
                     throw Exception("PKG")
-                if (dest.exists()) dest.delete()
-                if (!part.renameTo(dest)) {
-                    part.copyTo(dest, overwrite = true); part.delete()
-                }
+                // P0: stessa firma dell'installata, o niente installazione.
+                val installedCerts = signingCertDigests(packageName, null)
+                val archiveCerts = signingCertDigests(packageName, part.absolutePath)
+                if (installedCerts == null || archiveCerts == null ||
+                    installedCerts != archiveCerts)
+                    throw Exception("SIGNATURE")
+                // Commit senza finestra "destinazione cancellata": staging
+                // .part già verificato, swap con backup/rollback.
+                if (!SafeFileOps.moveReplacing(part, dest))
+                    throw Exception("PKG")
             } catch (e: InterruptedException) {
                 failure = "CANCELLED"
             } catch (e: Exception) {
                 failure = when {
                     updateDownloadCancelled -> "CANCELLED"
-                    e.message in listOf("SIZE", "SHA", "PKG") -> e.message
+                    e.message in listOf("SIZE", "SHA", "PKG", "SIGNATURE") -> e.message
                     else -> t("upd_error")
                 }
             }
@@ -8325,6 +8990,8 @@ class MainActivity : Activity() {
                             .setMessage(t("upd_verify_sha")).setPositiveButton("OK", null).show()
                         "PKG" -> dialog().setTitle(t("upd_title"))
                             .setMessage(t("upd_verify_pkg")).setPositiveButton("OK", null).show()
+                        "SIGNATURE" -> dialog().setTitle(t("upd_title"))
+                            .setMessage(t("upd_verify_signature")).setPositiveButton("OK", null).show()
                         else -> dialog().setTitle(t("upd_title"))
                             .setMessage(fail)
                             .setPositiveButton(t("upd_retry")) { _, _ -> checkForUpdates(true) }
@@ -8674,7 +9341,18 @@ class MainActivity : Activity() {
     }
 
     // ---------- PLUGIN KRYLO (intent dedicato) ----------
-    private data class KryloPlugin(val label: String, val pkg: String, val activity: String, val desc: String)
+    private data class KryloPlugin(val label: String, val pkg: String,
+        val activity: String, val desc: String, val official: Boolean = false)
+    private fun isOfficialPluginPackage(pkg: String): Boolean =
+        pkg in setOf(
+            "it.spaziolibero.plugin.imageconverter",
+            "it.spaziolibero.plugin.texteditor",
+            "it.spaziolibero.plugin.batchrename",
+            "it.spaziolibero.plugin.audioextractor",
+            "it.spaziolibero.plugin.folderbackup",
+            "it.spaziolibero.plugin.documentscanner") &&
+            signingCertDigests(pkg, null) ==
+                setOf("03afe19d62df543d47480cd4dfe379857f689284ff9c91d89e15b6a05e024d2a")
     private fun kryloPlugins(): List<KryloPlugin> {
         // BUG 1.6.12: il plugin dichiarava <data image/*> nel filtro
         // PLUGIN, ma la query non aveva tipo: Android non lo faceva
@@ -8694,11 +9372,17 @@ class MainActivity : Activity() {
                     if (ri.activityInfo.packageName == packageName) continue
                     if (!ri.activityInfo.enabled || !ri.activityInfo.exported) continue
                     val meta = ri.activityInfo.metaData
+                    val pkg = ri.activityInfo.packageName
+                    val official = isOfficialPluginPackage(pkg)
+                    val catalog = officialPlugins.firstOrNull { it.pkg == pkg }
                     val plugin = KryloPlugin(
-                        label = ri.loadLabel(packageManager).toString(),
-                        pkg = ri.activityInfo.packageName,
+                        label = if (official && catalog != null) t(catalog.nameKey)
+                            else ri.loadLabel(packageManager).toString(),
+                        pkg = pkg,
                         activity = ri.activityInfo.name,
-                        desc = meta?.getString("krylo_plugin_description") ?: ri.activityInfo.packageName
+                        desc = if (official && catalog != null) t(catalog.subKey)
+                            else meta?.getString("krylo_plugin_description") ?: pkg,
+                        official = official
                     )
                     found[plugin.pkg + "/" + plugin.activity] = plugin
                 }
@@ -8707,7 +9391,7 @@ class MainActivity : Activity() {
         return found.values.sortedBy { it.label.lowercase(Locale.ROOT) }
     }
     private data class OfficialPluginState(val plugin: KryloPlugin,
-        val versionName: String, val versionCode: Long)
+        val versionName: String, val versionCode: Long, val verified: Boolean)
     private fun officialPluginState(op: OfficialPlugin): OfficialPluginState? {
         // Versione REALE installata: senza confronto col catalogo,
         // un plugin vecchio risultava "Installato: apri" per sempre
@@ -8718,9 +9402,10 @@ class MainActivity : Activity() {
             else {
                 val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode
                     else @Suppress("DEPRECATION") info.versionCode.toLong()
+                val verified = isOfficialPluginPackage(op.pkg)
                 val plugin = kryloPlugins().firstOrNull { it.pkg == op.pkg }
-                    ?: KryloPlugin(t(op.nameKey), op.pkg, op.activity, t(op.subKey))
-                OfficialPluginState(plugin, info.versionName ?: "?", code)
+                    ?: KryloPlugin(t(op.nameKey), op.pkg, op.activity, t(op.subKey), verified)
+                OfficialPluginState(plugin, info.versionName ?: "?", code, verified)
             }
         } catch (e: Exception) { null }
     }
@@ -8731,14 +9416,17 @@ class MainActivity : Activity() {
                 .setPositiveButton("OK", null).show()
             return
         }
-        sheetMenu(t("plugin_search"), plugins.map { it.label + "\n" + it.desc }) { w ->
+        sheetMenu(t("plugin_search"), plugins.map {
+            it.label + (if (it.official) "" else " • " + t("plugin_unverified")) +
+                "\n" + it.desc
+        }) { w ->
             openPlugin(plugins[w], file)
         }
     }
 // Catalogo ufficiale: Convertitore (Step 1) + Editor testo (Step 2)
     // + Rinomina in massa (Step 3) + Estrattore audio (Step 4)
     // + Backup cartelle (Step 5) + Scanner documenti (Step 6).
-    // Release GitHub plugins-v1.0.0 separata dalle beta Krylo: nelle
+    // Release GitHub plugins-v1.1.0 separata dalle beta Krylo: nelle
     // note NON c'e' la riga "versionCode:" che legge l'update checker,
     // quindi non viene mai proposta come aggiornamento dell'app.
     private data class OfficialPlugin(val nameKey: String, val subKey: String,
@@ -8748,57 +9436,62 @@ class MainActivity : Activity() {
         OfficialPlugin("plugin_official_image", "plugin_official_image_sub",
             "it.spaziolibero.plugin.imageconverter",
             "it.spaziolibero.plugin.imageconverter.MainActivity",
-            "Krylo-Image-Converter-1.0.6.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Image-Converter-1.0.6.apk",
-            "f055eee6e46e2cfae681ac3ed7a2d32754b4c956bac7e747a8b1f13a32976706", "1.0.6", 7),
+            "Krylo-Image-Converter-1.0.7.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.1.0/Krylo-Image-Converter-1.0.7.apk",
+            "b081ea0715dd8303264441e2ea6dabf2aa4ec4d1fd1f4e85ce3e8d8dcdbfc618", "1.0.7", 8),
         OfficialPlugin("plugin_official_text", "plugin_official_text_sub",
             "it.spaziolibero.plugin.texteditor",
             "it.spaziolibero.plugin.texteditor.MainActivity",
-            "Krylo-Text-Editor-1.0.5.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Text-Editor-1.0.5.apk",
-            "0ac634b61adcf45695fabbe969bd34de5b49ab774fd1bd1479f24d72a5cde031", "1.0.5", 6),
+            "Krylo-Text-Editor-1.0.6.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.1.0/Krylo-Text-Editor-1.0.6.apk",
+            "c3110b74387afc4b390e1606a0f7c472d74a8917ac2510fb4d93608e90a8e08a", "1.0.6", 7),
         OfficialPlugin("plugin_official_rename", "plugin_official_rename_sub",
             "it.spaziolibero.plugin.batchrename",
             "it.spaziolibero.plugin.batchrename.MainActivity",
-            "Krylo-Batch-Rename-1.0.6.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Batch-Rename-1.0.6.apk",
-            "0342d0fd8b6baa3cff849977bd07b082e80a83997f19872c9192ca989da1e804", "1.0.6", 7),
+            "Krylo-Batch-Rename-1.0.7.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.1.0/Krylo-Batch-Rename-1.0.7.apk",
+            "3046b40e97aa24a7d22b713c099857b8163a32608f4c6bc0692cf1ba44b3e591", "1.0.7", 8),
         OfficialPlugin("plugin_official_audio", "plugin_official_audio_sub",
             "it.spaziolibero.plugin.audioextractor",
             "it.spaziolibero.plugin.audioextractor.MainActivity",
-            "Krylo-Audio-Extractor-1.0.5.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Audio-Extractor-1.0.5.apk",
-            "d06a0839650f2c373af93ce22b860526394951121aabf42dbaee54c885666bd1", "1.0.5", 6),
+            "Krylo-Audio-Extractor-1.0.6.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.1.0/Krylo-Audio-Extractor-1.0.6.apk",
+            "9216ca63655ede80dd8e7a3344b7c38278c17360956302929eeff12a28b72d5d", "1.0.6", 7),
         OfficialPlugin("plugin_official_backup", "plugin_official_backup_sub",
             "it.spaziolibero.plugin.folderbackup",
             "it.spaziolibero.plugin.folderbackup.MainActivity",
-            "Krylo-Folder-Backup-1.0.4.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Folder-Backup-1.0.4.apk",
-            "1015c2e62cf4a5029dcca6b362f9234037d84c732055b17be4d37bcb1b9ff91d", "1.0.4", 5),
+            "Krylo-Folder-Backup-1.0.5.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.1.0/Krylo-Folder-Backup-1.0.5.apk",
+            "3f6950ff64e03ee903679394dec9f653494b21305f25143a01f9c09b30c81696", "1.0.5", 6),
         OfficialPlugin("plugin_official_scanner", "plugin_official_scanner_sub",
             "it.spaziolibero.plugin.documentscanner",
             "it.spaziolibero.plugin.documentscanner.MainActivity",
-            "Krylo-Document-Scanner-1.0.2.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.0.0/Krylo-Document-Scanner-1.0.2.apk",
-            "9dc4bca710930caed35874dd9d2267f284e3871d643f1aba811605f8ec926a0b", "1.0.2", 3)
+            "Krylo-Document-Scanner-1.0.3.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.1.0/Krylo-Document-Scanner-1.0.3.apk",
+            "35f88ccc1c18f9ec8f8cc26ab11259f9262b60f52a71eea3665332908fde75d2", "1.0.3", 4)
     )
     private fun showPluginCatalog() {
         val states = officialPlugins.associate { it.pkg to officialPluginState(it) }
         val items = officialPlugins.map { op ->
             val st = states[op.pkg]
             t(op.nameKey) + " " + op.versionName + "\n" + t(op.subKey) + "\n" + when {
+                st != null && !st.verified -> t("plugin_unverified")
                 st == null -> t("plugin_not_installed")
                 st.versionCode < op.versionCode -> String.format(Locale.ROOT,
                     t("plugin_update_available"), st.versionName, op.versionName)
                 else -> t("plugin_installed_open") + " \u00b7 v" + st.versionName
             }
         }
-        sheetMenu(t("plugin_catalog"), items) { w ->
+        sheetMenu(t("plugin_catalog"), items, rowMaxLines = 3, rowHeightDp = 88) { w ->
             val op = officialPlugins[w]
             val st = officialPluginState(op)
             // Vecchio = aggiorna; aggiornato = apri; assente = scarica.
-            if (st != null && st.versionCode >= op.versionCode) openPlugin(st.plugin)
-            else downloadOfficialPlugin(op)
+            // Stable senza INTERNET: download ufficiale nel browser.
+            if (st != null && st.verified && st.versionCode >= op.versionCode) openPlugin(st.plugin)
+            else if (STABLE_CHANNEL) {
+                try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(op.url))) }
+                catch (e: Exception) { toast(op.url) }
+            } else downloadOfficialPlugin(op)
         }
     }
     private fun downloadOfficialPlugin(op: OfficialPlugin) {
@@ -8809,13 +9502,16 @@ class MainActivity : Activity() {
             try {
                 val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                 dir.mkdirs()
-                dest = File(dir, op.apkName)
                 val conn = httpsGet(op.url, null)
                 if (conn.responseCode !in 200..299) throw Exception("HTTP " + conn.responseCode)
-                conn.inputStream.use { input ->
-                    dest.outputStream().use { input.copyTo(it) }
+                if (conn.contentLengthLong > 100L * 1024 * 1024)
+                    throw Exception("plugin too large")
+                dest = conn.inputStream.use { input ->
+                    SafeFileOps.writeStreamToUnique(input, dir, op.apkName,
+                        100L * 1024 * 1024)
                 }
                 conn.disconnect()
+                if (dest == null) throw Exception("plugin download failed")
                 val sha = UpdateLogic.sha256Hex(dest)
                 val info = packageManager.getPackageArchiveInfo(dest.absolutePath, 0)
                 val archiveCode = if (info == null) -1L
@@ -8823,13 +9519,16 @@ class MainActivity : Activity() {
                     else @Suppress("DEPRECATION") info.versionCode.toLong()
                 ok = sha.equals(op.sha256, ignoreCase = true) &&
                     info != null && info.packageName == op.pkg &&
-                    archiveCode == op.versionCode
+                    archiveCode == op.versionCode &&
+                    signingCertDigests(op.pkg, dest.absolutePath) ==
+                        setOf("03afe19d62df543d47480cd4dfe379857f689284ff9c91d89e15b6a05e024d2a")
                 if (!ok) dest.delete()
             } catch (e: Exception) { ok = false }
             runOnUiThread {
                 val f = dest
                 when {
                     ok && f != null && f.exists() -> {
+                        notifyMediaAdded(listOf(f.absolutePath))
                         // Scelta installatore all'utente, mai forzata.
                         try {
                             val view = Intent(Intent.ACTION_VIEW).apply {
@@ -8846,7 +9545,19 @@ class MainActivity : Activity() {
             }
         }
     }
-    private fun openPlugin(plugin: KryloPlugin, file: File? = null) {
+    private fun openPlugin(plugin: KryloPlugin, file: File? = null,
+        confirmedUnverified: Boolean = false) {
+        if (!plugin.official && !isOfficialPluginPackage(plugin.pkg) &&
+            !confirmedUnverified) {
+            dialog().setTitle(t("plugin_unverified"))
+                .setMessage(plugin.label + "\n" + plugin.pkg + "\n\n" +
+                    t("plugin_unverified_msg"))
+                .setPositiveButton("OK") { _, _ ->
+                    openPlugin(plugin, file, confirmedUnverified = true)
+                }
+                .setNegativeButton(t("cancel"), null).show()
+            return
+        }
         try {
             val intent = Intent("it.spaziolibero.app.action.PLUGIN").apply {
                 setClassName(plugin.pkg, plugin.activity)
@@ -8862,6 +9573,8 @@ class MainActivity : Activity() {
                 putExtra("krylo_language_mode",
                     prefs.getString("language", "sistema") ?: "sistema")
                 putExtra("krylo_language", langCode())
+                putExtra("krylo_animations", animationsOn())
+                putExtra("krylo_font_scale", fontScale())
                 if (file != null) {
                     val uri = FileShareProvider.uriFor("$packageName.fileprovider", file)
                     putExtra("krylo_file_path", file.absolutePath)
@@ -8872,6 +9585,7 @@ class MainActivity : Activity() {
                 }
             }
             startActivity(intent)
+            if (!animationsOn()) @Suppress("DEPRECATION") overridePendingTransition(0, 0)
         } catch (e: Exception) { toast(t("plugin_open_fail") + ": " + plugin.label) }
     }
     private fun checkRoot() {

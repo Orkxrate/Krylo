@@ -17,6 +17,11 @@ import java.security.MessageDigest
  *   (i canali canary 1.4.x e beta 1.9.x NON sono confrontabili da tag:
  *   proporre 1.9.4 vc124 sopra una canary vc125 sarebbe un downgrade);
  * - mai proposto un versionCode <= a quello installato;
+ * - P0: canale separato. Una beta (firma debug) non deve mai ricevere la
+ *   stable (firma release) e viceversa: prima v2.0.0 vc172 veniva offerta
+ *   alla beta vc171 e scaricata, poi Android rifiutava la firma. Release
+ *   plugin e asset dell'altro canale sono esclusi; MainActivity verifica
+ *   inoltre il certificato di firma dell'APK scaricato prima di proporlo;
  * - prima dell'installazione MainActivity riverifica comunque
  *   package, versionCode reale dell'APK scaricato, dimensione e
  *   SHA-256 se dichiarato nelle note o nel digest dell'asset.
@@ -29,6 +34,8 @@ object UpdateLogic {
         val draft: Boolean, val prerelease: Boolean, val publishedAt: String,
         val assets: List<Asset>
     )
+    enum class Channel { BETA, STABLE }
+
     data class Candidate(
         val release: Release, val asset: Asset,
         val remoteCode: Int?, val expectedSha256: String?,
@@ -79,9 +86,29 @@ object UpdateLogic {
         return 0
     }
 
-    fun chooseApkAsset(release: Release): Asset? {
+    /**
+     * Canale di una release, o null se non è una release dell'app
+     * (plugin, tag non versione). Convenzione nomi Krylo:
+     * beta = tag/nome con "beta" o prerelease GitHub; stable = il resto.
+     */
+    fun releaseChannel(release: Release): Channel? {
+        val tag = release.tag.lowercase()
+        if (tag.contains("plugin")) return null
+        if (parseVersion(release.tag) == null) return null
+        val beta = release.prerelease || tag.contains("beta") ||
+            release.name.lowercase().contains("beta")
+        return if (beta) Channel.BETA else Channel.STABLE
+    }
+
+    fun chooseApkAsset(release: Release, channel: Channel): Asset? {
+        if (releaseChannel(release) != channel) return null
         val apks = release.assets.filter {
-            it.name.lowercase().endsWith(".apk") && it.url.startsWith("https://")
+            val name = it.name.lowercase()
+            name.endsWith(".apk") && it.url.startsWith("https://") &&
+                !name.contains("plugin") &&
+                // Asset dell'altro canale mai scelto, anche se è il più grande.
+                if (channel == Channel.BETA) name.contains("beta")
+                else !name.contains("beta")
         }
         if (apks.isEmpty()) return null
         val krylo = apks.filter { it.name.lowercase().contains("krylo") }
@@ -130,12 +157,19 @@ object UpdateLogic {
         expectedSize <= 0 || expectedSize == actualSize
 
     // ---------- Scelta aggiornamento ----------
-    fun findUpdate(releases: List<Release>, installedCode: Long, installedName: String): Candidate? {
+    fun findUpdate(
+        releases: List<Release>,
+        installedCode: Long,
+        installedName: String,
+        channel: Channel
+    ): Candidate? {
         val installedVer = parseVersion(installedName)
         val candidates = mutableListOf<Candidate>()
         for (rel in releases) {
             if (rel.draft) continue
-            val asset = chooseApkAsset(rel) ?: continue
+            // P0: solo release del canale installato.
+            if (releaseChannel(rel) != channel) continue
+            val asset = chooseApkAsset(rel, channel) ?: continue
             val remoteCode = extractVersionCode(rel.body)
             val fallback: Boolean
             if (remoteCode != null) {

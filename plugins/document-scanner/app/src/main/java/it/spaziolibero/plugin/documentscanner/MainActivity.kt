@@ -165,7 +165,8 @@ class MainActivity : Activity() {
             ui.btn(s("Salva JPG", "Save JPG")) { saveJpgs() }))
         progressBar = ProgressBar(this, null,
             android.R.attr.progressBarStyleHorizontal).apply {
-            visibility = View.GONE; isIndeterminate = true
+            visibility = View.GONE; isIndeterminate = ui.animationsEnabled
+            if (!ui.animationsEnabled) { max = 100; progress = 50 }
         }
         ui.styleSeekProgress(progressBar)
         saveCard.addView(progressBar, ui.lp().apply { topMargin = ui.dp(12) })

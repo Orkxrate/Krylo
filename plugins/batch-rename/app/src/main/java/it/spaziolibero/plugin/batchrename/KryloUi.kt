@@ -35,7 +35,9 @@ import java.util.Locale
  * strette, pulsanti a pillola, press feedback, feedback aptico, finestra non immersive con inset corretti.
  * Tema scelto in Krylo Manager (sistema/chiaro/scuro + sfondo Monet
  * o personalizzato) ricevuto via intent e ricordato per l'avvio
- * autonomo dal launcher.
+ * autonomo dal launcher. Anche animazioni on/off e font scale
+ * seguono Krylo (provider, extra krylo_animations, preferenze):
+ * con animazioni OFF niente press scale ne' window animation.
  * Prima ogni plugin aveva fondo scuro fisso e controlli di sistema:
  * generico e scollegato da Krylo, anche in tema chiaro.
  */
@@ -52,6 +54,8 @@ class KryloUi(private val a: Activity) {
     var bgColor = "predefinito"; private set
     var languageMode = "sistema"; private set
     var language = "en"; private set
+    var animationsEnabled = true; private set
+    var fontScale = 1f; private set
     var appearanceSignature = ""; private set
 
     init {
@@ -72,6 +76,8 @@ class KryloUi(private val a: Activity) {
         bgColor = appearance.bgColor
         languageMode = appearance.languageMode
         language = appearance.language
+        animationsEnabled = appearance.animations
+        fontScale = appearance.fontScale
         appearanceSignature = appearance.signature
         dark = when (themeMode) {
             "scuro" -> true
@@ -83,6 +89,8 @@ class KryloUi(private val a: Activity) {
             .putString("bg_color", bgColor)
             .putString("language_mode", languageMode)
             .putString("language", language)
+            .putBoolean("animations", animationsEnabled)
+            .putFloat("font_scale", fontScale)
             .putString("appearance_signature", appearanceSignature)
             .apply()
         fun monet(id: Int): Int? = if (Build.VERSION.SDK_INT >= 31) try {
@@ -136,6 +144,8 @@ class KryloUi(private val a: Activity) {
                 WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or
                 WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION)
             a.window.setBackgroundDrawable(ColorDrawable(cream))
+            // Animazioni OFF in Krylo: niente animazione finestra.
+            if (!animationsEnabled) a.window.setWindowAnimations(0)
             a.window.statusBarColor = cream
             a.window.navigationBarColor = cream
             if (Build.VERSION.SDK_INT >= 29) {
@@ -189,6 +199,11 @@ class KryloUi(private val a: Activity) {
         catch (e: Exception) { }
     }
     fun press(v: View) {
+        // Animazioni OFF in Krylo: niente press scale (resta
+        // il feedback aptico al click, che non e' animazione).
+        if (!animationsEnabled) {
+            v.animate().cancel(); v.scaleX = 1f; v.scaleY = 1f; return
+        }
         v.setOnTouchListener { view, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> view.animate().scaleX(0.97f).scaleY(0.97f)
@@ -342,6 +357,8 @@ class KryloUi(private val a: Activity) {
         applyInsets(this, 0, 0, 0, 0)
         addView(ScrollView(a).apply {
             setBackgroundColor(cream); isFillViewport = true; addView(root)
+            // Animazioni OFF: niente effetto overscroll decorativo.
+            if (!animationsEnabled) overScrollMode = View.OVER_SCROLL_NEVER
         }, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT))
@@ -363,6 +380,9 @@ class KryloUi(private val a: Activity) {
             btn(negative) { dlg.dismiss() },
             btn(positive, true) { dlg.dismiss(); action() }))
         dlg = AlertDialog.Builder(a).setView(outer).create()
+        // Animazioni OFF in Krylo: dialogo senza window animation
+        // (ne' in apertura ne' in chiusura).
+        if (!animationsEnabled) dlg.window?.setWindowAnimations(0)
         dlg.show()
         dlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         val safeW = minOf((a.resources.displayMetrics.widthPixels * 0.90f).toInt(), dp(560))
@@ -373,10 +393,13 @@ class KryloUi(private val a: Activity) {
         val themeMode: String,
         val bgColor: String,
         val languageMode: String,
-        val language: String
+        val language: String,
+        val animations: Boolean = true,
+        val fontScale: Float = 1f
     ) {
         val signature: String get() =
-            listOf(themeMode, bgColor, languageMode, language).joinToString("|")
+            listOf(themeMode, bgColor, languageMode, language,
+                animations.toString(), fontScale.toString()).joinToString("|")
     }
 
     companion object {
@@ -396,16 +419,23 @@ class KryloUi(private val a: Activity) {
                 Locale.getDefault().language.takeIf { it in SUPPORTED_LANGUAGES } ?: "en"
             } else mode
 
+        private fun cleanFontScale(v: Float?): Float =
+            v?.takeIf { it > 0f && it < Float.POSITIVE_INFINITY }
+                ?.coerceIn(0.5f, 2f) ?: 1f
+
         private fun appearance(
             themeMode: String?, bgColor: String?,
-            languageMode: String?, language: String?
+            languageMode: String?, language: String?,
+            animations: Boolean? = null, fontScale: Float? = null
         ): Appearance {
             val lm = cleanLanguageMode(languageMode)
             return Appearance(
                 cleanTheme(themeMode),
                 cleanBackground(bgColor),
                 lm,
-                resolveLanguage(lm, language)
+                resolveLanguage(lm, language),
+                animations ?: true,
+                cleanFontScale(fontScale)
             )
         }
 
@@ -413,38 +443,61 @@ class KryloUi(private val a: Activity) {
             val uri = Uri.parse(
                 "content://it.spaziolibero.app.pluginsettings/settings")
             a.contentResolver.query(uri, null, null, null, null)?.use { c ->
-                if (!c.moveToFirst()) null else appearance(
-                    c.getString(c.getColumnIndexOrThrow("theme_mode")),
-                    c.getString(c.getColumnIndexOrThrow("bg_color")),
-                    c.getString(c.getColumnIndexOrThrow("language_mode")),
-                    c.getString(c.getColumnIndexOrThrow("language"))
-                )
+                if (!c.moveToFirst()) null else {
+                    // Colonne animations (0/1) e font_scale: lettura
+                    // difensiva, una Krylo vecchia puo' non averle;
+                    // in quel caso resta il valore ricordato.
+                    val p = a.getSharedPreferences(
+                        "krylo_theme", Context.MODE_PRIVATE)
+                    val animIdx = c.getColumnIndex("animations")
+                    val fontIdx = c.getColumnIndex("font_scale")
+                    appearance(
+                        c.getString(c.getColumnIndexOrThrow("theme_mode")),
+                        c.getString(c.getColumnIndexOrThrow("bg_color")),
+                        c.getString(c.getColumnIndexOrThrow("language_mode")),
+                        c.getString(c.getColumnIndexOrThrow("language")),
+                        animations = (if (animIdx >= 0 && !c.isNull(animIdx))
+                            runCatching { c.getInt(animIdx) != 0 }.getOrNull()
+                        else null) ?: p.getBoolean("animations", true),
+                        fontScale = (if (fontIdx >= 0 && !c.isNull(fontIdx))
+                            runCatching { c.getFloat(fontIdx) }.getOrNull()
+                        else null) ?: p.getFloat("font_scale", 1f)
+                    )
+                }
             }
         } catch (e: Exception) { null }
 
         fun resolveAppearance(a: Activity): Appearance {
             providerAppearance(a)?.let { return it }
             val i = a.intent
+            val p = a.getSharedPreferences("krylo_theme", Context.MODE_PRIVATE)
             if (i?.hasExtra("krylo_theme_mode") == true ||
                 i?.hasExtra("krylo_language_mode") == true ||
-                i?.hasExtra("krylo_language") == true) {
+                i?.hasExtra("krylo_language") == true ||
+                i?.hasExtra("krylo_animations") == true) {
                 return appearance(
                     i.getStringExtra("krylo_theme_mode"),
                     i.getStringExtra("krylo_bg_color"),
                     i.getStringExtra("krylo_language_mode"),
-                    i.getStringExtra("krylo_language")
+                    i.getStringExtra("krylo_language"),
+                    animations = if (i.hasExtra("krylo_animations"))
+                        i.getBooleanExtra("krylo_animations", true)
+                    else p.getBoolean("animations", true),
+                    fontScale = p.getFloat("font_scale", 1f)
                 )
             }
-            val p = a.getSharedPreferences("krylo_theme", Context.MODE_PRIVATE)
             return appearance(
                 p.getString("mode", "sistema"),
                 p.getString("bg_color", "predefinito"),
                 p.getString("language_mode", "sistema"),
-                p.getString("language", null)
+                p.getString("language", null),
+                animations = p.getBoolean("animations", true),
+                fontScale = p.getFloat("font_scale", 1f)
             )
         }
 
-        /** True se Krylo ha cambiato tema/lingua/sfondo da quando
+        /** True se Krylo ha cambiato tema/lingua/sfondo/animazioni/
+         *  font scale da quando
          *  questa schermata plugin e' stata costruita. */
         fun appearanceChanged(a: Activity): Boolean {
             val current = providerAppearance(a) ?: return false
