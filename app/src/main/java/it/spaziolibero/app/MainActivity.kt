@@ -1226,12 +1226,12 @@ class MainActivity : Activity() {
             "pt" to mapOf("install_with" to "Instalar com\u2026", "install_done" to "App instalada", "install_failed" to "Instalacao falhou", "install_denied" to "Permissao nao concedida: nada foi instalado", "pdf_page" to "Pagina", "clone_copy" to "Copiar APK (nao e clone)", "clone_full" to "Clone APK completo", "clone_full_msg" to "Novo pacote do clone. Mesmo comprimento recomendado. O clone e assinado com chave Krylo Manager: apps com verificacao de assinatura ou splits podem falhar.")
         )
         private val STRINGS13: Map<String, Map<String, String>> = mapOf(
-            "it" to mapOf("preview_swipe_hint" to "Scorri a sinistra/destra per cambiare immagine, pizzica per zoomare", "show_more" to "Mostra altri", "preview_zoom_hint" to "Pizzica per zoomare, trascina per spostare", "preview_unavailable" to "Anteprima grande non disponibile per questo file"),
-            "en" to mapOf("preview_swipe_hint" to "Swipe left/right to change image, pinch to zoom", "show_more" to "Show more", "preview_zoom_hint" to "Pinch to zoom, drag to move", "preview_unavailable" to "Large preview not available for this file"),
-            "es" to mapOf("preview_swipe_hint" to "Desliza a izquierda/derecha para cambiar de imagen, pellizca para ampliar", "show_more" to "Mostrar más", "preview_zoom_hint" to "Pellizca para ampliar, arrastra para mover", "preview_unavailable" to "Vista previa grande no disponible para este archivo"),
-            "fr" to mapOf("preview_swipe_hint" to "Balayez à gauche/droite pour changer d'image, pincez pour zoomer", "show_more" to "Afficher plus", "preview_zoom_hint" to "Pincez pour zoomer, glissez pour déplacer", "preview_unavailable" to "Grand aperçu non disponible pour ce fichier"),
-            "de" to mapOf("preview_swipe_hint" to "Links/rechts wischen zum Wechseln, kneifen zum Zoomen", "show_more" to "Mehr anzeigen", "preview_zoom_hint" to "Zum Zoomen kneifen, zum Verschieben ziehen", "preview_unavailable" to "Große Vorschau für diese Datei nicht verfügbar"),
-            "pt" to mapOf("preview_swipe_hint" to "Deslize para a esquerda/direita para mudar de imagem, belisque para ampliar", "show_more" to "Mostrar mais", "preview_zoom_hint" to "Belisque para ampliar, arraste para mover", "preview_unavailable" to "Pré-visualização grande indisponível para este ficheiro")
+            "it" to mapOf("preview_swipe_hint" to "Scorri a sinistra/destra per cambiare immagine, pizzica per zoomare", "show_more" to "Mostra altri", "archive_back" to "Indietro", "archive_showing" to "Mostrati %1\$d di %2\$d", "archive_unsafe_skipped" to "%1\$d voci non sicure non mostrate", "preview_zoom_hint" to "Pizzica per zoomare, trascina per spostare", "preview_unavailable" to "Anteprima grande non disponibile per questo file"),
+            "en" to mapOf("preview_swipe_hint" to "Swipe left/right to change image, pinch to zoom", "show_more" to "Show more", "archive_back" to "Back", "archive_showing" to "Showing %1\$d of %2\$d", "archive_unsafe_skipped" to "%1\$d unsafe entries not shown", "preview_zoom_hint" to "Pinch to zoom, drag to move", "preview_unavailable" to "Large preview not available for this file"),
+            "es" to mapOf("preview_swipe_hint" to "Desliza a izquierda/derecha para cambiar de imagen, pellizca para ampliar", "show_more" to "Mostrar más", "archive_back" to "Atrás", "archive_showing" to "Mostrados %1\$d de %2\$d", "archive_unsafe_skipped" to "%1\$d entradas no seguras no mostradas", "preview_zoom_hint" to "Pellizca para ampliar, arrastra para mover", "preview_unavailable" to "Vista previa grande no disponible para este archivo"),
+            "fr" to mapOf("preview_swipe_hint" to "Balayez à gauche/droite pour changer d'image, pincez pour zoomer", "show_more" to "Afficher plus", "archive_back" to "Retour", "archive_showing" to "%1\$d sur %2\$d affichés", "archive_unsafe_skipped" to "%1\$d entrées non sûres non affichées", "preview_zoom_hint" to "Pincez pour zoomer, glissez pour déplacer", "preview_unavailable" to "Grand aperçu non disponible pour ce fichier"),
+            "de" to mapOf("preview_swipe_hint" to "Links/rechts wischen zum Wechseln, kneifen zum Zoomen", "show_more" to "Mehr anzeigen", "archive_back" to "Zurück", "archive_showing" to "%1\$d von %2\$d angezeigt", "archive_unsafe_skipped" to "%1\$d unsichere Einträge nicht angezeigt", "preview_zoom_hint" to "Zum Zoomen kneifen, zum Verschieben ziehen", "preview_unavailable" to "Große Vorschau für diese Datei nicht verfügbar"),
+            "pt" to mapOf("preview_swipe_hint" to "Deslize para a esquerda/direita para mudar de imagem, belisque para ampliar", "show_more" to "Mostrar mais", "archive_back" to "Voltar", "archive_showing" to "Mostrados %1\$d de %2\$d", "archive_unsafe_skipped" to "%1\$d entradas não seguras não mostradas", "preview_zoom_hint" to "Belisque para ampliar, arraste para mover", "preview_unavailable" to "Pré-visualização grande indisponível para este ficheiro")
         )
         private val STRINGS12: Map<String, Map<String, String>> = mapOf(
             "it" to mapOf("set_as" to "Imposta come", "set_wallpaper" to "Imposta come sfondo", "wall_home" to "Schermata Home", "wall_lock" to "Schermata di blocco", "wall_both" to "Home e blocco", "wall_system" to "Ritaglia con il sistema\u2026", "wall_done" to "Sfondo impostato", "wall_fail" to "Impossibile impostare lo sfondo", "set_ringtone" to "Imposta come suoneria", "set_notification" to "Imposta come notifica", "set_alarm" to "Imposta come sveglia", "ring_done" to "Impostato", "ring_fail" to "Impossibile impostare", "write_settings_needed" to "Serve il permesso \"Modifica impostazioni di sistema\" per impostare suoneria/notifica/sveglia. Android lo chiede una volta sola: attivalo per Krylo Manager e torno qui, applico subito la scelta.", "write_settings_open" to "Apri impostazioni", "write_settings_denied" to "Permesso non concesso: non ho impostato nulla"),
@@ -7827,115 +7827,226 @@ class MainActivity : Activity() {
     }
     private fun viewZip(zipFile: File) {
         thread {
-            data class Entry(val name: String, val isDir: Boolean, val size: Long)
-            val entries = mutableListOf<Entry>()
+            var entries: List<ArchiveZip.Entry> = emptyList()
             var error: String? = null
             try {
-                ArchiveZip.list(zipFile, zipCharset()).forEach { e ->
-                    entries.add(Entry(e.name, e.isDirectory, e.size))
-                }
+                entries = ArchiveZip.list(zipFile, zipCharset())
             } catch (e: Exception) { error = archiveErrorText(e) }
+            val tree = if (error == null) ArchiveBrowser.build(entries) else null
             runOnUiThread {
-                val sheet = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(8), dp(8), dp(8)) }
-                sheet.addView(label(zipFile.name, 17f, ink, true).apply { maxLines = 2; setPadding(dp(12), dp(8), dp(12), dp(12)) })
+                val nav = ArchiveBrowser.Navigation()
+                val pageSize = 100
+                var shownCount = pageSize
+                val scrollByPath = mutableMapOf<String, Int>()
                 lateinit var dlg: android.app.AlertDialog
-                if (error != null) {
-                    sheet.addView(label("✗ $error", 15f, ink).apply { setPadding(dp(12), dp(8), dp(12), dp(8)) })
-                    sheet.addView(btn(t("open_external"), gold, onGold) { dlg.dismiss(); openArchiveExternal(zipFile) }, lp().apply { setMargins(dp(12), dp(4), dp(12), dp(8)) })
+
+                val outer = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
                 }
-                val thumbsOn = prefBool("archive_thumbs", true)
-                entries.take(200).forEach { entry ->
-                    val rowItem = LinearLayout(this).apply {
-                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                        setPadding(dp(12), dp(10), dp(12), dp(10))
-                        background = rounded(cardBg, 14)
-                        pressFeedback(this)
-                        setOnClickListener {
-                            haptic(this)
-                            if (entry.isDir || entry.name.endsWith("/")) toast(t("folder_word") + ": " + entry.name)
-                            else if (!prefBool("open_from_archive", true)) toast(t("enable_open_archive_toast"))
-                            else { dlg.dismiss(); openFromArchive(zipFile, entry.name) }
-                        }
-                    }
-                    val ext = entry.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
-                    val icon = ImageView(this).apply {
-                        val fake = File(entry.name)
-                        setImageResource(if (entry.isDir) R.drawable.ic_folder else iconFor(fake))
-                        setColorFilter(folderTint(fake, entry.isDir || entry.name.endsWith("/")))
-                        layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(12) }
-                    }
-                    rowItem.addView(icon)
-                    if (thumbsOn && !entry.isDir && ext in setOf("jpg","jpeg","png","webp","gif","bmp")) {
-                        val key = zipFile.absolutePath + "|" + zipFile.lastModified() + "|" + zipFile.length() + "!" + entry.name
-                        val cached = thumbCache[key]
-                        if (cached != null) applyThumb(icon, cached)
-                        else if (thumbExecutor.queue.remainingCapacity() > 0) thumbExecutor.execute {
-                            val bmp = try {
-                                if (entry.size > 12_000_000) null else run {
-                                    val e = ArchiveZip.list(zipFile, zipCharset()).firstOrNull { it.name == entry.name } ?: return@run null
-                                    val bytes = ArchiveZip.open(zipFile, e).use { input ->
-                                        val out = java.io.ByteArrayOutputStream()
-                                        val buf = ByteArray(65536); var total = 0
-                                        while (true) {
-                                            val n = input.read(buf); if (n <= 0) break
-                                            total += n; if (total > 12_000_000) return@run null
-                                            out.write(buf, 0, n)
-                                        }
-                                        out.toByteArray()
-                                    } ?: return@run null
-                                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                                    var sample = 1
-                                    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 256) sample *= 2
-                                    val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
-                                    val decoded = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-                                        ?: return@run null
-                                    val scale = minOf(112f / decoded.width, 112f / decoded.height, 1f)
-                                    if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(
-                                        decoded, maxOf(1, (decoded.width * scale).toInt()),
-                                        maxOf(1, (decoded.height * scale).toInt()), true) else decoded
-                                }
-                            } catch (e: OutOfMemoryError) { thumbCache.evictAll(); null }
-                            catch (e: Exception) { null }
-                            if (bmp != null) {
-                                cacheThumb(key, bmp)
-                                runOnUiThread { if (icon.isAttachedToWindow) applyThumb(icon, bmp) }
-                            }
-                        }
-                    }
-                    val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                    texts.addView(label(entry.name, 15f, ink).apply { maxLines = 2 })
-                    if (!entry.isDir && entry.size >= 0) texts.addView(label(fmt(entry.size), 13f, muted))
-                    rowItem.addView(texts, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT).apply { weight = 1f })
-                    sheet.addView(rowItem, lp().apply { bottomMargin = dp(6) })
+                outer.addView(label(zipFile.name, 17f, ink, true).apply {
+                    maxLines = 2; setPadding(dp(12), dp(8), dp(12), dp(4))
+                })
+                val pathRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(4), 0, dp(4), dp(2))
+                }
+                val backBtn = btn("‹ " + t("archive_back"), cardBg, ink) {}.apply {
+                    minHeight = dp(48); maxLines = 1
+                }
+                val pathLabel = label("", 14f, muted, true).apply {
+                    maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.START
+                    setPadding(dp(10), 0, dp(4), 0)
+                }
+                pathRow.addView(backBtn, lp(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)))
+                pathRow.addView(pathLabel, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT).apply { weight = 1f })
+                outer.addView(pathRow)
+                val countLabel = label("", 13f, muted).apply {
+                    setPadding(dp(12), dp(2), dp(12), dp(8))
+                }
+                outer.addView(countLabel)
+
+                val sheet = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(4), 0, dp(4), dp(4))
                 }
                 val zipScroll = ScrollView(this).apply { addView(sheet) }
                 zipScroll.layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                    (resources.displayMetrics.heightPixels * 0.82f).toInt())
-                dlg = dialog().setView(zipScroll).create()
+                    (resources.displayMetrics.heightPixels * 0.72f).toInt())
+                outer.addView(zipScroll)
+
+                fun render(restoreScroll: Int? = null) {
+                    val nodes = tree?.at(nav.current).orEmpty()
+                    pathLabel.text = if (nav.current.isEmpty()) zipFile.name + " /"
+                        else zipFile.name + " / " + nav.current.replace("/", " / ")
+                    backBtn.isEnabled = nav.depth > 0
+                    backBtn.alpha = if (nav.depth > 0) 1f else 0.35f
+                    countLabel.text = when {
+                        error != null -> ""
+                        nodes.isEmpty() -> t("empty_folder")
+                        else -> t("archive_showing").format(minOf(shownCount, nodes.size), nodes.size) +
+                            if (tree != null && tree.skippedUnsafe > 0)
+                                " • " + t("archive_unsafe_skipped").format(tree.skippedUnsafe) else ""
+                    }
+                    sheet.removeAllViews()
+                    if (error != null) {
+                        sheet.addView(label("✗ $error", 15f, ink).apply {
+                            setPadding(dp(12), dp(8), dp(12), dp(8))
+                        })
+                        sheet.addView(
+                            btn(t("open_external"), gold, onGold) {
+                                dlg.dismiss(); openArchiveExternal(zipFile)
+                            },
+                            lp().apply { setMargins(dp(12), dp(4), dp(12), dp(8)) })
+                    } else if (nodes.isEmpty()) {
+                        sheet.addView(label(t("empty_folder"), 15f, muted).apply {
+                            setPadding(dp(12), dp(12), dp(12), dp(12))
+                        })
+                    }
+                    val thumbsOn = prefBool("archive_thumbs", true)
+                    nodes.take(shownCount).forEach { node ->
+                        val entry = node.entryIndex?.let { entries.getOrNull(it) }
+                        val rowItem = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(dp(12), dp(10), dp(12), dp(10))
+                            background = rounded(cardBg, 14)
+                            pressFeedback(this)
+                            setOnClickListener {
+                                haptic(this)
+                                if (node.isDirectory) {
+                                    scrollByPath[nav.current] = zipScroll.scrollY
+                                    nav.enter(node.path)
+                                    shownCount = pageSize
+                                    render(0)
+                                } else if (!prefBool("open_from_archive", true)) {
+                                    toast(t("enable_open_archive_toast"))
+                                } else if (entry != null) {
+                                    // NON chiudere il browser archivio: il
+                                    // viewer si apre sopra e Indietro/Chiudi
+                                    // riporta a questa cartella e posizione.
+                                    scrollByPath[nav.current] = zipScroll.scrollY
+                                    openFromArchive(zipFile, entry)
+                                }
+                            }
+                        }
+                        val ext = node.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                        val icon = ImageView(this).apply {
+                            val fake = File(node.name)
+                            setImageResource(if (node.isDirectory) R.drawable.ic_folder else iconFor(fake))
+                            setColorFilter(folderTint(fake, node.isDirectory))
+                            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(12) }
+                        }
+                        rowItem.addView(icon)
+                        if (thumbsOn && entry != null && !node.isDirectory &&
+                            ext in setOf("jpg","jpeg","png","webp","gif","bmp")) {
+                            val key = zipFile.absolutePath + "|" + zipFile.lastModified() + "|" +
+                                zipFile.length() + "!" + node.entryIndex + "|" + entry.name
+                            val cached = thumbCache[key]
+                            if (cached != null) applyThumb(icon, cached)
+                            else if (thumbExecutor.queue.remainingCapacity() > 0) thumbExecutor.execute {
+                                val bmp = try {
+                                    if (entry.size > 12_000_000) null else run {
+                                        val bytes = ArchiveZip.open(zipFile, entry).use { input ->
+                                            val out = java.io.ByteArrayOutputStream()
+                                            val buf = ByteArray(65536); var total = 0
+                                            while (true) {
+                                                val n = input.read(buf); if (n <= 0) break
+                                                total += n; if (total > 12_000_000) return@run null
+                                                out.write(buf, 0, n)
+                                            }
+                                            out.toByteArray()
+                                        } ?: return@run null
+                                        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                                        var sample = 1
+                                        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 256) sample *= 2
+                                        val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+                                        val decoded = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                                            ?: return@run null
+                                        val scale = minOf(112f / decoded.width, 112f / decoded.height, 1f)
+                                        if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(
+                                            decoded, maxOf(1, (decoded.width * scale).toInt()),
+                                            maxOf(1, (decoded.height * scale).toInt()), true) else decoded
+                                    }
+                                } catch (e: OutOfMemoryError) { thumbCache.evictAll(); null }
+                                catch (e: Exception) { null }
+                                if (bmp != null) {
+                                    cacheThumb(key, bmp)
+                                    runOnUiThread { if (icon.isAttachedToWindow) applyThumb(icon, bmp) }
+                                }
+                            }
+                        }
+                        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                        texts.addView(label(node.name, 15f, ink).apply { maxLines = 2 })
+                        val meta = if (node.isDirectory)
+                            "${node.fileCount} ${t("files_word")} • ${fmt(node.size)}"
+                        else if (node.size >= 0) fmt(node.size) else ""
+                        if (meta.isNotEmpty()) texts.addView(label(meta, 13f, muted))
+                        rowItem.addView(texts, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT).apply { weight = 1f })
+                        if (node.isDirectory) {
+                            rowItem.addView(label("›", 22f, muted, true).apply {
+                                gravity = Gravity.CENTER
+                                layoutParams = LinearLayout.LayoutParams(dp(28), dp(48))
+                            })
+                        }
+                        sheet.addView(rowItem, lp().apply { bottomMargin = dp(6) })
+                    }
+                    if (error == null && nodes.size > shownCount) {
+                        sheet.addView(
+                            btn(t("show_more") + " (${nodes.size - shownCount})", cardBg, ink) {
+                                val y = zipScroll.scrollY
+                                shownCount += pageSize
+                                render(y)
+                            },
+                            lp().apply { setMargins(dp(8), dp(4), dp(8), dp(8)) })
+                    }
+                    if (restoreScroll != null) {
+                        zipScroll.post { zipScroll.scrollTo(0, restoreScroll) }
+                    }
+                }
+
+                fun goBack(): Boolean {
+                    if (!nav.back()) return false
+                    shownCount = pageSize
+                    render(scrollByPath[nav.current] ?: 0)
+                    return true
+                }
+                backBtn.setOnClickListener {
+                    if (nav.depth > 0) { haptic(backBtn); goBack() }
+                }
+                dlg = dialog().setView(outer).create()
+                // Indietro sistema/gesture: prima risale le cartelle
+                // dell'archivio; solo alla radice chiude e torna al file.
+                dlg.setOnKeyListener { _, keyCode, event ->
+                    if (keyCode == android.view.KeyEvent.KEYCODE_BACK &&
+                        event.action == android.view.KeyEvent.ACTION_DOWN) {
+                        if (!goBack()) dlg.dismiss()
+                        true
+                    } else false
+                }
+                render(0)
                 dlg.show()
             }
         }
     }
-    private fun openFromArchive(zipFile: File, entryName: String) {
+    private fun openFromArchive(zipFile: File, entry: ArchiveZip.Entry) {
         toast(t("opening_archive"))
         thread {
             val tmpDir = File(externalCacheDir ?: cacheDir, "krylo-archive").apply { mkdirs() }
             var out: File? = null
             var openError: String? = null
             val ok = try {
-                val e = ArchiveZip.list(zipFile, zipCharset()).firstOrNull { it.name == entryName }
-                if (e == null) false else {
-                    val free = try { tmpDir.usableSpace } catch (ex: Exception) { 0L }
-                    val cap = minOf(4L * 1024 * 1024 * 1024,
-                        if (free > 100L * 1024 * 1024) free - 100L * 1024 * 1024 else 0L)
-                    out = ArchiveZip.open(zipFile, e, cap).use { input ->
-                        SafeFileOps.writeStreamToUnique(input, tmpDir,
-                            safeIncomingName(File(entryName).name), cap)
-                    }
-                    out != null
+                val free = try { tmpDir.usableSpace } catch (ex: Exception) { 0L }
+                val cap = minOf(4L * 1024 * 1024 * 1024,
+                    if (free > 100L * 1024 * 1024) free - 100L * 1024 * 1024 else 0L)
+                out = ArchiveZip.open(zipFile, entry, cap).use { input ->
+                    SafeFileOps.writeStreamToUnique(input, tmpDir,
+                        safeIncomingName(File(entry.name).name), cap)
                 }
+                out != null
             } catch (e: Exception) { openError = archiveErrorText(e); false }
             runOnUiThread {
                 val opened = out

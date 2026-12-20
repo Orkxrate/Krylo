@@ -4,7 +4,7 @@ Honest file manager and cleaner for Android. No ads, no tracking. In the public 
 
 ## Features
 - Categories with real counts, fast search, multi-select
-- ZIP compress (with name/destination) and extract
+- ZIP compress (with name/destination), extract, and hierarchical archive browser with folder-by-folder back navigation
 - APK / APKS / XAPK installer with system chooser
 - Precise cleanup: certain duplicates by content, big files, old screenshots, forgotten downloads
 - Restorable trash with copy-verify-delete
@@ -21,7 +21,7 @@ and listed in [`plugins/`](plugins/README.md) with a machine-readable
 [`plugins/catalog.json`](plugins/catalog.json). Plugins: Krylo Image Converter, Krylo Text Editor, Krylo Batch Rename, Krylo Audio Extractor, Krylo Folder Backup and Krylo Document Scanner (all no permissions, no internet), with the same Monet UI, header, cards and pills as Krylo Manager, following the theme, language, background and animation setting chosen in Krylo, in a non-immersive window with correct system insets. The in-app catalog compares installed plugin versions and offers updates.
 
 ## Channels
-- **Stable**: tested releases. The current stable is **2.0.1**; it has no internet permission and no in-app update checker, and official plugin downloads open in your browser.
+- **Stable**: tested releases. The current stable is **2.0.2**; it has no internet permission and no in-app update checker, and official plugin downloads open in your browser.
 - **Beta**: public pre-releases on GitHub with automatic update checks
 - **Canary**: internal test builds, never published
 
