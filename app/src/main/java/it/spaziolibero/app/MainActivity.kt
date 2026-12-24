@@ -31,10 +31,10 @@ class MainActivity : Activity() {
 
     // Colori dinamici: Monet (Material You) su Pixel/Android 12+, tema chiaro/scuro/sistema
     private var ink = Color.parseColor("#1C1917")
-    private var gold = Color.parseColor("#B8860B")
+    private var gold = Color.parseColor("#8A6D00")
     private var cream = Color.parseColor("#FAF7F0")
     private var cardBg = Color.WHITE
-    private var muted = Color.parseColor("#78716C")
+    private var muted = Color.parseColor("#6F655C")
     private var line = Color.parseColor("#E7E0D2")
     private var accentSoft = Color.parseColor("#F5ECD7")
     private var dark = false
@@ -67,12 +67,42 @@ class MainActivity : Activity() {
             line = Color.parseColor("#3A352E"); accentSoft = monetAccentSoft ?: Color.parseColor("#3A3222")
             gold = monetAccent ?: Color.parseColor("#E3B341")
         } else {
-            ink = Color.parseColor("#1C1917"); muted = Color.parseColor("#78716C")
+            ink = Color.parseColor("#1C1917"); muted = Color.parseColor("#6F655C")
             cream = monetBg ?: Color.parseColor("#FAF7F0")
             cardBg = monetCard ?: Color.WHITE
             line = Color.parseColor("#E7E0D2"); accentSoft = monetAccentSoft ?: Color.parseColor("#F5ECD7")
-            gold = monetAccent ?: Color.parseColor("#B8860B")
+            gold = monetAccent ?: Color.parseColor("#8A6D00")
         }
+        // Contrasto WCAG >= 4.5:1 per oro/muted su crema e card, anche
+        // con accent Monet chiaro: si scurisce (tema chiaro) o si
+        // schiarisce (tema scuro) finche' il rapporto non basta.
+        fun linC(c: Int): Double {
+            val v = c / 255.0
+            return if (v <= 0.03928) v / 12.92 else Math.pow((v + 0.055) / 1.055, 2.4)
+        }
+        fun lumC(col: Int) = 0.2126 * linC(Color.red(col)) +
+            0.7152 * linC(Color.green(col)) + 0.0722 * linC(Color.blue(col))
+        fun ratioC(a: Int, b: Int): Double {
+            val la = lumC(a); val lb = lumC(b)
+            return (maxOf(la, lb) + 0.05) / (minOf(la, lb) + 0.05)
+        }
+        fun ensureContrast(col: Int): Int {
+            var c = col
+            repeat(16) {
+                if (ratioC(c, cream) >= 4.5 && ratioC(c, cardBg) >= 4.5) return c
+                c = if (dark) Color.rgb(
+                    minOf(255, (Color.red(c) * 1.18f + 12).toInt()),
+                    minOf(255, (Color.green(c) * 1.18f + 12).toInt()),
+                    minOf(255, (Color.blue(c) * 1.18f + 12).toInt()))
+                else Color.rgb(
+                    (Color.red(c) * 0.82f).toInt(),
+                    (Color.green(c) * 0.82f).toInt(),
+                    (Color.blue(c) * 0.82f).toInt())
+            }
+            return c
+        }
+        gold = ensureContrast(gold)
+        muted = ensureContrast(muted)
         bgOverride()?.let { cream = it }
         // Tracker 16/12: sfondo scelto anche sulla finestra, non solo
         // root/frame: in Impostazioni si vedeva il fondo del tema XML.
@@ -131,6 +161,12 @@ class MainActivity : Activity() {
     private val navBackStack = mutableListOf<String>()
     private val rootListCache = java.util.concurrent.ConcurrentHashMap<String, List<File>>()
     private val rootListPending = mutableSetOf<String>()
+    // Listing shell non privilegiato: mai sincrono sul thread UI,
+    // cache LRU con tetto 64 cartelle.
+    private val shellListCache = object : LinkedHashMap<String, List<File>>(64, 0.75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, List<File>>) = size > 64
+    }
+    private val shellListPending = mutableSetOf<String>()
     // Conteggi cartelle privilegiate (1.6.6): prima fileRow/fileCell
     // usavano solo listFiles() normale -> null in root mode -> "0
     // elementi" anche con file dentro (aprendola si vedevano, perche'
@@ -172,7 +208,7 @@ class MainActivity : Activity() {
     private fun invalidateCache() {
         cacheGeneration++
         categoryCache.clear(); statsStale = true; invalidateRecent()
-        rootListCache.clear(); folderCountCache.clear()
+        rootListCache.clear(); folderCountCache.clear(); synchronized(shellListCache) { shellListCache.clear() }
     }
     // Segna solo "da aggiornare": la cache resta a schermo finche' il
     // nuovo elenco non e' pronto (aggiornamento silenzioso, in posto).
@@ -301,9 +337,50 @@ class MainActivity : Activity() {
             (path.startsWith("/data/") && !path.startsWith("/data/media/")) ||
             path.startsWith("/system/") || path.startsWith("/sys/") ||
             path.startsWith("/vendor/") || path.startsWith("/product/")
-    private fun privilegedAllowedFor(path: String): Boolean =
-        prefBool("root_ops", false) &&
-            (!isProtectedPrivilegedPath(path) || prefBool("root_data", false))
+    private fun privilegedAllowedFor(path: String): Boolean {
+        if (!prefBool("root_ops", false)) return false
+        // Canonical fresco a ogni decisione root: nessun cache senza
+        // scadenza, un symlink ripuntato non eredita il permesso.
+        val canon = try { File(path).canonicalPath } catch (e: Exception) { path }
+        return !isProtectedPrivilegedPath(canon) || prefBool("root_data", false)
+    }
+    /** Rimuove riferimenti stantii (selezione/appunti/segnalibri/Pulizia)
+     *  ai percorsi eliminati o rinominati, inclusi i figli di cartelle. */
+    private fun purgeReferences(paths: Collection<String>) {
+        if (paths.isEmpty()) return
+        fun stale(p: String) = paths.any { p == it || p.startsWith(it + "/") }
+        selected.removeAll { stale(it) }
+        cleanSelectedPaths.removeAll { stale(it) }
+        clipboard?.let { (files, isCut) ->
+            val kept = files.filter { !stale(it.absolutePath) }
+            clipboard = if (kept.isEmpty()) null else kept to isCut
+        }
+        val marks = bookmarks()
+        val keptMarks = marks.filter { !stale(it) }
+        if (keptMarks.size != marks.size) saveBookmarks(keptMarks)
+    }
+    /** Lettura con tetto byte (QR/immagini 32 MiB): null se oltre. */
+    private fun readBytesCapped(input: java.io.InputStream, maxBytes: Long): ByteArray? {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(65536)
+        var total = 0L
+        while (true) {
+            val n = input.read(buf); if (n < 0) break
+            total += n
+            if (total > maxBytes) return null
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+    /** ClipData con grant per intent esterni (APK/Apri con/plugin/share):
+     *  senza, alcuni installer/chooser non ricevono il permesso URI. */
+    private fun grantClip(intent: Intent, uris: List<Uri>, label: String) {
+        if (uris.isEmpty()) return
+        val clip = android.content.ClipData.newUri(contentResolver, label, uris[0])
+        for (u in uris.drop(1)) clip.addItem(android.content.ClipData.Item(u))
+        intent.clipData = clip
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
     private fun deleteForeverReal(f: File): Boolean {
         val canon = try { f.canonicalPath } catch (e: Exception) { f.absolutePath }
         if (canon in setOf("/", "/storage", "/storage/emulated/0", "/data",
@@ -413,7 +490,51 @@ class MainActivity : Activity() {
     private var operationCount = 0
     private val operationInProgress: Boolean
         get() = synchronized(this) { operationCount > 0 }
-    private fun beginOperation() { synchronized(this) { operationCount++ } }
+    // Cancel cooperativo: il bottone Annulla della progress card alza
+    // il flag; paste/cestino/compressione/estrazione lo controllano
+    // tra un elemento e l'altro (e nei loop di copia) e si fermano
+    // senza committare parziali con nome definitivo.
+    private val operationCancel = java.util.concurrent.atomic.AtomicBoolean(false)
+    private fun operationCancelled() = operationCancel.get()
+    private var progressCardView: View? = null
+    private fun showProgressCard() {
+        if (!::overlay.isInitialized) return
+        runOnUiThread {
+            if (progressCardView?.parent != null) return@runOnUiThread
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = rounded(cardBg, 16); setPadding(dp(14), dp(10), dp(14), dp(10))
+                elevation = dp(14).toFloat()
+            }
+            card.addView(ProgressBar(this).apply {
+                isIndeterminate = true
+                indeterminateTintList = android.content.res.ColorStateList.valueOf(gold)
+                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { rightMargin = dp(12) }
+            })
+            card.addView(label(t("working"), 15f, ink, true).apply { maxLines = 1 },
+                lp(0, ViewGroup.LayoutParams.WRAP_CONTENT).apply { weight = 1f })
+            card.addView(btn(t("cancel"), accentSoft, ink) {
+                operationCancel.set(true)
+                toast(t("operation_cancelled"))
+            }.apply { minHeight = dp(48); minimumHeight = dp(48); maxLines = 1 })
+            progressCardView = card
+            overlay.addView(card, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM).apply {
+                leftMargin = dp(12); rightMargin = dp(12); bottomMargin = barBottomMargin(150)
+            })
+        }
+    }
+    private fun hideProgressCard() {
+        runOnUiThread {
+            progressCardView?.let { (it.parent as? ViewGroup)?.removeView(it) }
+            progressCardView = null
+        }
+    }
+    private fun beginOperation() {
+        val first = synchronized(this) { operationCount++; operationCount == 1 }
+        if (first) { operationCancel.set(false); showProgressCard() }
+    }
     private inline fun <T> withFileOperationLock(block: () -> T): T {
         fileOperationLock.lock()
         try { return block() } finally { fileOperationLock.unlock() }
@@ -424,6 +545,7 @@ class MainActivity : Activity() {
             if (operationCount > 0) operationCount--
             operationCount == 0
         }
+        if (finished) hideProgressCard()
         if (finished && !inForeground) notifyOperationDone()
     }
     private fun notifyOperationDone() {
@@ -475,6 +597,9 @@ class MainActivity : Activity() {
     private fun appLocale(): Locale = Locale(langCode())
     private fun t(key: String): String {
         val lang = langCode()
+        (STRINGS44[lang]?.get(key) ?: STRINGS44["en"]?.get(key))?.let { return it }
+        (STRINGS43[lang]?.get(key) ?: STRINGS43["en"]?.get(key))?.let { return it }
+        (STRINGS42[lang]?.get(key) ?: STRINGS42["en"]?.get(key))?.let { return it }
         (STRINGS41[lang]?.get(key) ?: STRINGS41["en"]?.get(key))?.let { return it }
         STRINGS40[lang]?.get(key)?.let { return it }
         (STRINGS39[lang]?.get(key) ?: STRINGS39["en"]?.get(key))?.let { return it }
@@ -551,6 +676,33 @@ class MainActivity : Activity() {
         // keeper/stale, firma aggiornamento. 6 lingue.
         // 1.6.30 canary interna: Apri con non copia piu' in Download;
         // Condividi chiede Salva oppure Apri anteprima. 6 lingue.
+        // Audit: options TalkBack, cancel cooperativo, validazione
+        // split pre-sessione, hint cestino (origine), 6 lingue.
+        // Beta 1.9.17: cambio firma, alert pre-installazione. 6 lingue.
+        private val STRINGS44: Map<String, Map<String, String>> = mapOf(
+            "it" to mapOf("upd_sig_change_warn" to "\u26a0\ufe0f Firma cambiata in questa beta: non si installa sopra la vecchia. Scarica l'APK in Download, disinstalla la vecchia beta, poi installa l'APK da Download. Impostazioni app perse; il cestino Krylo in memoria resta.", "upd_sig_download" to "Scarica in Download", "upd_sig_saved" to "APK salvato in Download. Ora disinstalla la vecchia beta Krylo, poi installa questo APK da Download. Impostazioni app perse; il cestino Krylo in memoria resta.", "upd_sig_verify_fail" to "Download bloccato: firma nuova non corrispondente a quella dichiarata. File eliminato, niente installazione."),
+            "en" to mapOf("upd_sig_change_warn" to "\u26a0\ufe0f Signing key changed in this beta: it cannot install over the old one. Download the APK to Download, uninstall the old beta, then install the APK from Download. App settings are lost; the Krylo trash in storage stays.", "upd_sig_download" to "Download to Download folder", "upd_sig_saved" to "APK saved to Download. Now uninstall the old Krylo beta, then install this APK from Download. App settings are lost; the Krylo trash in storage stays.", "upd_sig_verify_fail" to "Download blocked: new signature does not match the declared one. File deleted, nothing installed."),
+            "es" to mapOf("upd_sig_change_warn" to "\u26a0\ufe0f Firma cambiada en esta beta: no se instala sobre la antigua. Descarga el APK en Descargas, desinstala la beta antigua e instala el APK desde Descargas. Se pierden los ajustes; la papelera Krylo en memoria se conserva.", "upd_sig_download" to "Descargar en Descargas", "upd_sig_saved" to "APK guardado en Descargas. Desinstala la beta antigua de Krylo e instala este APK desde Descargas. Se pierden los ajustes; la papelera Krylo se conserva.", "upd_sig_verify_fail" to "Descarga bloqueada: la firma nueva no coincide con la declarada. Archivo eliminado, nada instalado."),
+            "fr" to mapOf("upd_sig_change_warn" to "\u26a0\ufe0f Signature changée dans cette bêta : elle ne s'installe pas sur l'ancienne. Téléchargez l'APK dans Téléchargements, désinstallez l'ancienne bêta, puis installez l'APK. Réglages perdus ; la corbeille Krylo reste.", "upd_sig_download" to "Télécharger dans Téléchargements", "upd_sig_saved" to "APK enregistré dans Téléchargements. Désinstallez l'ancienne bêta Krylo, puis installez cet APK. Réglages perdus ; la corbeille Krylo reste.", "upd_sig_verify_fail" to "Téléchargement bloqué : nouvelle signature différente de celle déclarée. Fichier supprimé, rien installé."),
+            "de" to mapOf("upd_sig_change_warn" to "\u26a0\ufe0f Signatur in dieser Beta geändert: Installation über die alte Beta nicht möglich. APK in Download laden, alte Beta deinstallieren, dann APK aus Download installieren. App-Einstellungen gehen verloren; Krylo-Papierkorb bleibt.", "upd_sig_download" to "In Download laden", "upd_sig_saved" to "APK in Download gespeichert. Alte Krylo-Beta deinstallieren, dann diese APK aus Download installieren. Einstellungen gehen verloren; Krylo-Papierkorb bleibt.", "upd_sig_verify_fail" to "Download blockiert: neue Signatur stimmt nicht mit der deklarierten überein. Datei gelöscht, nichts installiert."),
+            "pt" to mapOf("upd_sig_change_warn" to "\u26a0\ufe0f Assinatura alterada nesta beta: não instala sobre a antiga. Descarrega o APK para Downloads, desinstala a beta antiga e instala o APK de Downloads. Definições perdidas; o lixo Krylo na memória fica.", "upd_sig_download" to "Descarregar para Downloads", "upd_sig_saved" to "APK guardado em Downloads. Desinstala a beta antiga do Krylo e instala este APK de Downloads. Definições perdidas; o lixo Krylo fica.", "upd_sig_verify_fail" to "Download bloqueado: assinatura nova diferente da declarada. Ficheiro eliminado, nada instalado.")
+        )
+        private val STRINGS43: Map<String, Map<String, String>> = mapOf(
+            "it" to mapOf("app_icon" to "Icona app", "icon_static" to "Statica", "icon_dynamic" to "Dinamica (Monet)", "app_icon_sub" to "Statica A2 oppure colori del tema telefono. Per la Dinamica attiva anche Icone a tema nel launcher (Sfondo e stile). Il launcher può aggiornarla con ritardo.", "app_icon_changed" to "Icona aggiornata: il launcher può mostrarla con ritardo"),
+            "en" to mapOf("app_icon" to "App icon", "icon_static" to "Static", "icon_dynamic" to "Dynamic (Monet)", "app_icon_sub" to "Static A2 or phone theme colors. For Dynamic also enable Themed icons in the launcher (Wallpaper & style). The launcher may update it with a delay.", "app_icon_changed" to "Icon updated: the launcher may show it with a delay"),
+            "es" to mapOf("app_icon" to "Icono de la app", "icon_static" to "Estático", "icon_dynamic" to "Dinámico (Monet)", "app_icon_sub" to "A2 estático o colores del tema del teléfono. Para el Dinámico activa también Iconos temáticos en el lanzador (Fondo y estilo). El lanzador puede tardar en actualizarlo.", "app_icon_changed" to "Icono actualizado: el lanzador puede tardar en mostrarlo"),
+            "fr" to mapOf("app_icon" to "Icône de l'app", "icon_static" to "Statique", "icon_dynamic" to "Dynamique (Monet)", "app_icon_sub" to "A2 statique ou couleurs du thème du téléphone. Pour le Dynamique, active aussi les Icônes à thème du lanceur (Fond d'écran et style). Le lanceur peut mettre du temps à la mettre à jour.", "app_icon_changed" to "Icône mise à jour : le lanceur peut tarder à l'afficher"),
+            "de" to mapOf("app_icon" to "App-Symbol", "icon_static" to "Statisch", "icon_dynamic" to "Dynamisch (Monet)", "app_icon_sub" to "Statisches A2 oder Farben des Telefon-Designs. Für Dynamisch auch Themen-Symbole im Launcher aktivieren (Hintergrund & Stil). Der Launcher kann es verzögert aktualisieren.", "app_icon_changed" to "Symbol aktualisiert: Der Launcher kann es verzögert anzeigen"),
+            "pt" to mapOf("app_icon" to "Ícone da app", "icon_static" to "Estático", "icon_dynamic" to "Dinâmico (Monet)", "app_icon_sub" to "A2 estático ou cores do tema do telemóvel. Para o Dinâmico ativa também Ícones temáticos no lançador (Papel de parede e estilo). O lançador pode demorar a atualizá-lo.", "app_icon_changed" to "Ícone atualizado: o lançador pode demorar a mostrá-lo")
+        )
+        private val STRINGS42: Map<String, Map<String, String>> = mapOf(
+            "it" to mapOf("options" to "Opzioni", "working" to "Operazione in corso\u2026", "operation_cancelled" to "Annullamento richiesto: mi fermo appena possibile", "split_obb_unsupported" to "Contiene file OBB: Krylo non li installa, niente installato", "split_invalid" to "Pacchetto split non valido: niente installato", "split_too_many" to "Troppi APK nello split (max 64): niente installato", "split_too_big" to "Split troppo grande (max 4 GiB): niente installato", "split_duplicate" to "Split duplicati nel pacchetto: niente installato", "split_mismatch" to "Gli APK dello split non sono della stessa app/versione/firma: niente installato", "split_no_base" to "Manca l'APK base nello split: niente installato", "split_abi_incompatible" to "Nessuno split ABI compatibile con questo telefono: niente installato", "trash_hint" to "Tocca per ripristinare nella cartella di origine (Download se sconosciuta), tieni premuto per eliminare definitivamente.", "restore_item" to "Ripristina"),
+            "en" to mapOf("options" to "Options", "working" to "Working\u2026", "operation_cancelled" to "Cancellation requested: stopping as soon as possible", "split_obb_unsupported" to "Contains OBB files: Krylo does not install them, nothing installed", "split_invalid" to "Invalid split package: nothing installed", "split_too_many" to "Too many APKs in the split (max 64): nothing installed", "split_too_big" to "Split too large (max 4 GiB): nothing installed", "split_duplicate" to "Duplicate splits in the package: nothing installed", "split_mismatch" to "Split APKs are not the same app/version/signature: nothing installed", "split_no_base" to "Base APK missing in the split: nothing installed", "split_abi_incompatible" to "No ABI split compatible with this phone: nothing installed", "trash_hint" to "Tap to restore to the original folder (Download if unknown), long-press to delete forever.", "restore_item" to "Restore"),
+            "es" to mapOf("options" to "Opciones", "working" to "Operación en curso\u2026", "operation_cancelled" to "Cancelación solicitada: me detengo cuanto antes", "split_obb_unsupported" to "Contiene archivos OBB: Krylo no los instala, nada instalado", "split_invalid" to "Paquete split no válido: nada instalado", "split_too_many" to "Demasiados APK en el split (máx. 64): nada instalado", "split_too_big" to "Split demasiado grande (máx. 4 GiB): nada instalado", "split_duplicate" to "Splits duplicados en el paquete: nada instalado", "split_mismatch" to "Los APK del split no son de la misma app/versión/firma: nada instalado", "split_no_base" to "Falta el APK base en el split: nada instalado", "split_abi_incompatible" to "Ningún split ABI compatible con este teléfono: nada instalado", "trash_hint" to "Toca para restaurar en la carpeta de origen (Descargas si se desconoce), mantén pulsado para eliminar definitivamente.", "restore_item" to "Restaurar"),
+            "fr" to mapOf("options" to "Options", "working" to "Opération en cours\u2026", "operation_cancelled" to "Annulation demandée : arrêt dès que possible", "split_obb_unsupported" to "Contient des fichiers OBB : Krylo ne les installe pas, rien installé", "split_invalid" to "Paquet split invalide : rien installé", "split_too_many" to "Trop d'APK dans le split (max 64) : rien installé", "split_too_big" to "Split trop volumineux (max 4 Gio) : rien installé", "split_duplicate" to "Splits en double dans le paquet : rien installé", "split_mismatch" to "Les APK du split ne sont pas de la même app/version/signature : rien installé", "split_no_base" to "APK de base manquant dans le split : rien installé", "split_abi_incompatible" to "Aucun split ABI compatible avec ce téléphone : rien installé", "trash_hint" to "Touchez pour restaurer dans le dossier d'origine (Téléchargements si inconnu), appui long pour supprimer définitivement.", "restore_item" to "Restaurer"),
+            "de" to mapOf("options" to "Optionen", "working" to "Vorgang läuft\u2026", "operation_cancelled" to "Abbruch angefordert: Stopp so bald wie möglich", "split_obb_unsupported" to "Enthält OBB-Dateien: Krylo installiert sie nicht, nichts installiert", "split_invalid" to "Ungültiges Split-Paket: nichts installiert", "split_too_many" to "Zu viele APKs im Split (max. 64): nichts installiert", "split_too_big" to "Split zu groß (max. 4 GiB): nichts installiert", "split_duplicate" to "Doppelte Splits im Paket: nichts installiert", "split_mismatch" to "Split-APKs sind nicht dieselbe App/Version/Signatur: nichts installiert", "split_no_base" to "Basis-APK fehlt im Split: nichts installiert", "split_abi_incompatible" to "Kein ABI-Split für dieses Telefon kompatibel: nichts installiert", "trash_hint" to "Tippen zum Wiederherstellen in den Ursprungsordner (Download, falls unbekannt), lange drücken zum endgültigen Löschen.", "restore_item" to "Wiederherstellen"),
+            "pt" to mapOf("options" to "Opções", "working" to "Operação em curso\u2026", "operation_cancelled" to "Cancelamento pedido: paro assim que possível", "split_obb_unsupported" to "Contém ficheiros OBB: o Krylo não os instala, nada instalado", "split_invalid" to "Pacote split inválido: nada instalado", "split_too_many" to "APKs a mais no split (máx. 64): nada instalado", "split_too_big" to "Split demasiado grande (máx. 4 GiB): nada instalado", "split_duplicate" to "Splits duplicados no pacote: nada instalado", "split_mismatch" to "Os APK do split não são da mesma app/versão/assinatura: nada instalado", "split_no_base" to "Falta o APK base no split: nada instalado", "split_abi_incompatible" to "Nenhum split ABI compatível com este telefone: nada instalado", "trash_hint" to "Toque para restaurar na pasta de origem (Downloads se desconhecida), pressione longamente para apagar definitivamente.", "restore_item" to "Restaurar")
+        )
         private val STRINGS41: Map<String, Map<String, String>> = mapOf(
             "it" to mapOf("share_choice_title" to "File condiviso con Krylo", "share_save_download" to "Salva in Download", "share_open_preview" to "Apri anteprima", "share_save_all_download" to "Salva tutti in Download", "share_preview_first" to "Apri anteprima del primo (gli altri non vengono salvati)", "share_text_title" to "Testo condiviso con Krylo"),
             "en" to mapOf("share_choice_title" to "File shared with Krylo", "share_save_download" to "Save to Download", "share_open_preview" to "Open preview", "share_save_all_download" to "Save all to Download", "share_preview_first" to "Preview the first file (the others will not be saved)", "share_text_title" to "Text shared with Krylo"),
@@ -1970,13 +2122,38 @@ class MainActivity : Activity() {
         settingsScrollY = savedInstanceState?.getInt("settings_scroll", 0) ?: 0
         val restoreTab = savedInstanceState?.getString("tab") ?: "home"
         savedInstanceState?.getString("dir")?.let { currentDir = File(it) }
+        val restoreSearch = savedInstanceState?.getString("search_query")
+        val restoreSearchRoot = savedInstanceState?.getString("search_root")
         showTab(restoreTab)
-        // dopo showTab (che azzera la selezione): ripristina selezione/categoria da recreate
-        savedInstanceState?.getStringArrayList("selected")?.let { selected.addAll(it.filter { p -> File(p).exists() }) }
+        // dopo showTab (che azzera la selezione): ripristina da recreate
+        // SENZA exists() sul thread UI (percorsi stantii filtrati dalle
+        // operazioni che li usano), con tetti anti-Bundle enorme.
+        savedInstanceState?.getStringArrayList("selected")?.let {
+            selected.addAll(it.take(500))
+        }
+        savedInstanceState?.getStringArrayList("clean_selected")?.let {
+            cleanSelectedPaths.addAll(it.take(500))
+        }
+        savedInstanceState?.getStringArrayList("clipboard")?.takeIf { it.isNotEmpty() }?.let {
+            clipboard = it.take(500).map { path -> File(path) } to
+                (savedInstanceState.getBoolean("clipboard_cut", false))
+        }
+        savedInstanceState?.getStringArrayList("nav_back")?.let {
+            navBackStack.addAll(it.takeLast(50))
+        }
+        savedInstanceState?.getStringArrayList("nav_forward")?.let {
+            navForwardStack.addAll(it.takeLast(50))
+        }
+        cleanGroup = savedInstanceState?.getString("clean_group")
         savedInstanceState?.getString("category")?.let { cat ->
             categories.firstOrNull { it.first == cat }?.let { categoryFilter = it.first to it.third }
         }
-        if (savedInstanceState != null && restoreTab == "file") showFiles()
+        if (savedInstanceState != null && restoreTab == "file") {
+            if (!restoreSearch.isNullOrEmpty())
+                searchFiles(restoreSearch, restoreSearchRoot?.let { File(it) })
+            else showFiles()
+        }
+        if (savedInstanceState != null && restoreTab == "pulizia") showCleanHome()
         if (savedInstanceState == null && Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED)
@@ -2011,7 +2188,22 @@ class MainActivity : Activity() {
         outState.putString("tab", tab)
         outState.putInt("settings_scroll", if (tab == "impostazioni" && ::scrollView.isInitialized) scrollView.scrollY else settingsScrollY)
         outState.putString("dir", currentDir.absolutePath)
-        outState.putStringArrayList("selected", ArrayList(selected))
+        outState.putStringArrayList("selected", ArrayList(selected.take(500)))
+        outState.putStringArrayList("clean_selected",
+            ArrayList(cleanSelectedPaths.take(500)))
+        clipboard?.let { (files, isCut) ->
+            outState.putStringArrayList("clipboard",
+                ArrayList(files.take(500).map { it.absolutePath }))
+            outState.putBoolean("clipboard_cut", isCut)
+        }
+        outState.putStringArrayList("nav_back", ArrayList(navBackStack.takeLast(50)))
+        outState.putStringArrayList("nav_forward",
+            ArrayList(navForwardStack.takeLast(50)))
+        if (searchActive) {
+            lastSearchQuery?.let { outState.putString("search_query", it) }
+            searchRoot?.let { outState.putString("search_root", it.absolutePath) }
+        }
+        cleanGroup?.let { outState.putString("clean_group", it) }
         categoryFilter?.let { outState.putString("category", it.first) }
     }
     override fun onNewIntent(intent: Intent) {
@@ -2088,11 +2280,10 @@ class MainActivity : Activity() {
                 val path = uri.path ?: ""
                 when {
                     authority == "$packageName.fileprovider" -> {
-                        // FileShareProvider: percorso assoluto, con fallback
-                        // legacy relativo alla memoria interna.
-                        candidates.add(path)
-                        candidates.add(Environment.getExternalStorageDirectory()
-                            .absolutePath + "/" + path.removePrefix("/"))
+                        // Provider proprio: mai accettato da intent esterni
+                        // (un'altra app non deve farci aprire/condividere
+                        // file tramite il nostro FileShareProvider).
+                        return true
                     }
                     authority == "com.android.externalstorage.documents" -> {
                         // Document id "primary:Download/x" (o tree/.../document/...)
@@ -2445,6 +2636,13 @@ class MainActivity : Activity() {
                         val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
                         if (idx >= 0 && c.moveToFirst()) name = c.getString(idx) ?: name
                     }
+                    if (name == "file") {
+                        val mime = try { contentResolver.getType(uri) ?: "" }
+                            catch (e: Exception) { "" }
+                        val ext = MimeTypeMap.getSingleton()
+                            .getExtensionFromMimeType(mime.substringBefore(';').trim())
+                        if (!ext.isNullOrEmpty()) name = "file.$ext"
+                    }
                     name = safeIncomingName(name)
                     val probe = File(destDir, name)
                     if (!isInsideDir(destDir, probe)) throw Exception("nome non sicuro")
@@ -2562,6 +2760,8 @@ class MainActivity : Activity() {
             return
         }
         // APK aperto con Krylo Manager: installa diretto, niente copia "file"
+        val mimeIn = try { contentResolver.getType(uris[0]) ?: intent.type ?: "" }
+            catch (e: Exception) { intent.type ?: "" }
         val firstName = try {
             var n = ""
             contentResolver.query(uris[0], null, null, null, null)?.use { c ->
@@ -2569,9 +2769,22 @@ class MainActivity : Activity() {
                 if (idx >= 0 && c.moveToFirst()) n = c.getString(idx) ?: ""
             }
             if (n.isEmpty()) n = Uri.decode(uris[0].lastPathSegment ?: "")
-            safeIncomingName(n, "app.apk")
-        } catch (e: Exception) { safeIncomingName(Uri.decode(uris[0].lastPathSegment ?: ""), "app.apk") }
-        val mimeIn = try { contentResolver.getType(uris[0]) ?: "" } catch (e: Exception) { "" }
+                .substringAfterLast('/')
+            // Nome mancante: "file" neutro + estensione dal MIME,
+            // mai un nome inventato tipo app.apk per un non-APK.
+            val ext = MimeTypeMap.getSingleton()
+                .getExtensionFromMimeType(mimeIn.substringBefore(';').trim())
+            val fallback = if (!ext.isNullOrEmpty()) "file.$ext" else "file"
+            val cleaned = safeIncomingName(n, fallback)
+            if (cleaned == fallback || cleaned.contains('.')) cleaned
+            else if (!ext.isNullOrEmpty()) "$cleaned.$ext" else cleaned
+        } catch (e: Exception) {
+            val ext = MimeTypeMap.getSingleton()
+                .getExtensionFromMimeType(mimeIn.substringBefore(';').trim())
+            safeIncomingName(Uri.decode(uris[0].lastPathSegment ?: "")
+                .substringAfterLast('/'),
+                if (!ext.isNullOrEmpty()) "file.$ext" else "file")
+        }
         if (firstName.lowercase(Locale.ROOT).let {
                 it.endsWith(".apk") || it.endsWith(".apks") ||
                 it.endsWith(".xapk") || it.endsWith(".apkm") } ||
@@ -2597,6 +2810,14 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        // Pulizia: Back pulisce prima la selezione Pulizia.
+        if (tab == "pulizia" && cleanSelectedPaths.isNotEmpty()) {
+            cleanSelectedPaths.clear()
+            val scan = lastScan
+            if (scan != null) showResults(scan, cleanGroup, preserveSelection = true)
+            else showCleanHome()
+            return
+        }
         if (selected.isNotEmpty()) { selected.clear(); refresh(); return }
         if (operationInProgress && prefBool("confirm_interrupt", true)) {
             dialog().setTitle(t("confirm_interrupt"))
@@ -2645,6 +2866,9 @@ class MainActivity : Activity() {
     }
     private var overlayKind: String? = null
     private fun animateOverlay(kind: String, view: View) {
+        // La progress card (Annulla) sopravvive ai removeAllViews
+        // dell'overlay durante un'operazione.
+        if (operationInProgress) showProgressCard()
         val fresh = overlayKind != kind
         overlayKind = kind
         view.animate().cancel()
@@ -2825,6 +3049,8 @@ class MainActivity : Activity() {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
                 setPadding(dp(2), dp(6), dp(2), dp(4)); minimumHeight = dp(52)
+                contentDescription = title
+                isSelected = active; isClickable = true; isFocusable = true
                 if (active) background = rounded(accentSoft, 14)
                 pressFeedback(this)
                 setOnClickListener {
@@ -2979,7 +3205,9 @@ class MainActivity : Activity() {
             content.animate().alpha(1f).translationY(0f).setDuration(200)
                 .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
         } else { content.alpha = 1f; content.translationY = 0f }
-        if (key != "file") categoryFilter = null
+        // Tap su File (come ogni cambio tab) azzera il filtro categoria:
+        // la categoria si entra solo dalla Home.
+        categoryFilter = null
         buildBottomNav()
         when (key) {
             "home" -> showHome()
@@ -2988,6 +3216,7 @@ class MainActivity : Activity() {
             "cestino" -> showTrash()
             "impostazioni" -> showSettings()
         }
+        if (operationInProgress) showProgressCard()
     }
     private fun refresh(invalidate: Boolean = false) {
         if (invalidate) invalidateCache()
@@ -3027,8 +3256,20 @@ class MainActivity : Activity() {
             val nowMs = System.currentTimeMillis()
             if (nowMs - lastSilentRefreshAt > 10_000) {
                 lastSilentRefreshAt = nowMs
-                invalidateRecent(); statsStale = true
+                // Home ricalcola solo se stale (refreshHomeData lo
+                // verifica); la lista corrente invece si aggiorna al
+                // rientro in background, preservando selezione/scroll.
                 refreshHomeData()
+                when (tab) {
+                    "file" -> if (!searchActive && categoryFilter == null) {
+                        synchronized(shellListCache) {
+                            shellListCache.remove(currentDir.absolutePath)
+                        }
+                        rootListCache.remove(currentDir.absolutePath)
+                        preserveScroll(); showFiles()
+                    }
+                    "cestino" -> showTrash()
+                }
             }
         }
         if (prefs.getBoolean("pending_install_awaiting", false)) {
@@ -3646,7 +3887,7 @@ class MainActivity : Activity() {
         minWidth = dp(48); minHeight = dp(48)
         setPadding(dp(12), dp(12), dp(12), dp(12))
         layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
-        contentDescription = "\u22EE"
+        contentDescription = t("options") + ": " + f.name
         isClickable = true; isFocusable = true
         pressFeedback(this)
         setOnClickListener { haptic(this); showFileMenu(f, menuContext) }
@@ -3655,6 +3896,7 @@ class MainActivity : Activity() {
         val isSel = f.absolutePath in selected
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(48)
             background = rounded(if (isSel) accentSoft else cardBg, 16)
             if (compactList()) setPadding(dp(12), dp(7), dp(12), dp(7))
             else setPadding(dp(14), dp(12), dp(14), dp(12))
@@ -3690,10 +3932,21 @@ class MainActivity : Activity() {
         if (showPath) texts.addView(label(f.parent ?: "", 12f, muted).apply { maxLines = 1 })
         row.addView(texts, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT).apply { weight = 1f })
         row.addView(dotsButton(f, menuContext))
+        row.contentDescription = f.name + ", " + sub +
+            if (isSel) ", " + t("selected_word") else ""
+        row.isSelected = isSel; row.isClickable = true; row.isFocusable = true
         pressFeedback(row)
         row.setOnClickListener {
-            if (selected.isNotEmpty()) toggleSelect(f, withHaptic = true)
-            else { haptic(row); if (f.isDirectory || isKnownSystemDir(f)) navigateTo(f) else openFile(f) }
+            // Gesti: tap = apri/entra; con selezione attiva tap su file
+            // aggiunge/toglie, tap su cartella ENTRA preservando la
+            // selezione (la cartella si seleziona con pressione lunga).
+            val isDirTap = f.isDirectory || isKnownSystemDir(f)
+            if (selected.isNotEmpty() && !isDirTap) toggleSelect(f, withHaptic = true)
+            else {
+                haptic(row)
+                if (isDirTap) navigateTo(f, preserveSelection = selected.isNotEmpty())
+                else openFile(f)
+            }
         }
         // Pressione lunga = selezione (come prima), opzioni solo da \u22ee.
         // Nel Cestino non c'e' selezione: showTrash() sostituisce questo
@@ -3712,6 +3965,7 @@ class MainActivity : Activity() {
         val isSel = f.absolutePath in selected
         val cell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            minimumHeight = dp(48)
             background = rounded(if (isSel) accentSoft else cardBg, 16)
             if (compactList()) setPadding(dp(6), dp(7), dp(6), dp(6)) else setPadding(dp(8), dp(12), dp(8), dp(10))
         }
@@ -3747,10 +4001,19 @@ class MainActivity : Activity() {
             if (isDirCell) bindFolderCount(f, subView, countSuffixCell)
         }
         if (showPath) cell.addView(label(f.parent ?: "", 10f, muted).apply { gravity = Gravity.CENTER; maxLines = 1 })
+        cell.contentDescription = f.name +
+            (if (sub.isNotEmpty()) ", " + sub else "") +
+            (if (isSel) ", " + t("selected_word") else "")
+        cell.isSelected = isSel; cell.isClickable = true; cell.isFocusable = true
         pressFeedback(cell)
         cell.setOnClickListener {
-            if (selected.isNotEmpty()) toggleSelect(f, withHaptic = true)
-            else { haptic(cell); if (f.isDirectory || isKnownSystemDir(f)) navigateTo(f) else openFile(f) }
+            val isDirTap = f.isDirectory || isKnownSystemDir(f)
+            if (selected.isNotEmpty() && !isDirTap) toggleSelect(f, withHaptic = true)
+            else {
+                haptic(cell)
+                if (isDirTap) navigateTo(f, preserveSelection = selected.isNotEmpty())
+                else openFile(f)
+            }
         }
         // Pressione lunga = selezione anche in griglia, opzioni da \u22ee.
         cell.setOnLongClickListener {
@@ -3762,23 +4025,41 @@ class MainActivity : Activity() {
         return cell
     }
     private fun addFiles(files: List<File>, showPath: Boolean = false) {
+        // Paginazione display 100 + "Mostra altro": displayedFiles resta
+        // l'INTERA lista (seleziona tutto, viewer), le righe create sono
+        // solo quelle mostrate.
         displayedFiles = files
-        if (!gridMode()) {
-            for (f in files) content.addView(fileRow(f, showPath))
-            return
-        }
-        for (chunk in files.chunked(3)) {
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for ((cellIdx, f) in chunk.withIndex()) {
-                row.addView(fileCell(f, showPath), lp(0, ViewGroup.LayoutParams.MATCH_PARENT).apply {
-                    weight = 1f; if (cellIdx < 2) rightMargin = dp(8)
-                })
+        var shownCount = 0
+        lateinit var moreBtn: Button
+        fun addChunk() {
+            val end = minOf(shownCount + 100, files.size)
+            val chunk = files.subList(shownCount, end)
+            if (!gridMode()) {
+                for (f in chunk) content.addView(fileRow(f, showPath))
+            } else {
+                for (cells in chunk.chunked(3)) {
+                    val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                    for ((cellIdx, f) in cells.withIndex()) {
+                        row.addView(fileCell(f, showPath), lp(0, ViewGroup.LayoutParams.MATCH_PARENT).apply {
+                            weight = 1f; if (cellIdx < 2) rightMargin = dp(8)
+                        })
+                    }
+                    for (i in cells.size until 3) row.addView(View(this), lp(0, 1).apply {
+                        weight = 1f; if (i < 2) rightMargin = dp(8)
+                    })
+                    content.addView(row, lp().apply { bottomMargin = dp(8) })
+                }
             }
-            for (i in chunk.size until 3) row.addView(View(this), lp(0, 1).apply {
-                weight = 1f; if (i < 2) rightMargin = dp(8)
-            })
-            content.addView(row, lp().apply { bottomMargin = dp(8) })
+            shownCount = end
+            if (shownCount < files.size) {
+                moreBtn.text = t("show_more") + " (${files.size - shownCount})"
+                content.addView(moreBtn, lp().apply { bottomMargin = dp(8) })
+            }
+            content.post { pumpThumbs(true) }
         }
+        moreBtn = btn("", cardBg, ink) { content.removeView(moreBtn); addChunk() }
+            .apply { minHeight = dp(48); minimumHeight = dp(48) }
+        addChunk()
     }
     private fun toggleSelect(f: File, withHaptic: Boolean = false) {
         if (withHaptic) haptic(content)
@@ -3811,10 +4092,10 @@ class MainActivity : Activity() {
     }
     private fun createTextFile() {
         if (!inRealFolder()) return
-        val input = styleInput(EditText(this).apply { hint = "nome.txt" })
+        val input = styleInput(EditText(this).apply { hint = "file.txt" })
         dialog().setTitle(t("new_text_file")).setView(input)
             .setPositiveButton("OK") { _, _ ->
-                val name = input.text.toString().trim().ifEmpty { "nuovo.txt" }
+                val name = input.text.toString().trim().ifEmpty { "file.txt" }
                 val f = File(currentDir, if (name.contains(".")) name else "$name.txt")
                 try {
                     if (f.createNewFile()) {
@@ -3880,7 +4161,7 @@ class MainActivity : Activity() {
             Shizuku.addRequestPermissionResultListener { _, grantResult ->
                 val granted = grantResult == android.content.pm.PackageManager.PERMISSION_GRANTED
                 prefs.edit().putString("root_status", if (granted) "active" else "denied").apply()
-                rootListCache.clear(); folderCountCache.clear()
+                rootListCache.clear(); folderCountCache.clear(); synchronized(shellListCache) { shellListCache.clear() }
                 runOnUiThread {
                     toast(if (granted) t("root_active_msg") else if (accessType() == "sui") t("root_sui_not_running") else t("shizuku_denied"))
                     if (tab == "impostazioni") showSettings()
@@ -3888,11 +4169,11 @@ class MainActivity : Activity() {
                 }
             }
             Shizuku.addBinderReceivedListenerSticky {
-                rootListCache.clear(); folderCountCache.clear()
+                rootListCache.clear(); folderCountCache.clear(); synchronized(shellListCache) { shellListCache.clear() }
                 runOnUiThread { if (tab == "impostazioni") showSettings() }
             }
             Shizuku.addBinderDeadListener {
-                rootListCache.clear(); folderCountCache.clear()
+                rootListCache.clear(); folderCountCache.clear(); synchronized(shellListCache) { shellListCache.clear() }
             }
         } catch (e: Exception) { }
     }
@@ -4099,15 +4380,39 @@ class MainActivity : Activity() {
     private fun listChildren(dir: File): Array<File>? {
         val direct = try { dir.listFiles() } catch (e: Exception) { null }
         if (direct != null) return direct
-        lsChildren(dir, root = false)?.let { return it }
-        knownChildren(dir)?.let { if (it.isNotEmpty()) return it }
+        synchronized(shellListCache) { shellListCache[dir.absolutePath] }
+            ?.let { return it.toTypedArray() }
         rootListCache[dir.absolutePath]?.let { return it.toTypedArray() }
-        if (privilegedListingEnabled(dir)) {
-            requestRootListing(dir)
-            // In attesa del root mostra comunque le voci note se ci sono.
-            knownChildren(dir)?.let { return it }
-        }
+        // Shell non privilegiata ASYNC (mai processo sul thread UI):
+        // al completamento la cartella si ridisegna se ancora corrente.
+        requestShellListing(dir)
+        if (privilegedListingEnabled(dir)) requestRootListing(dir)
+        knownChildren(dir)?.let { if (it.isNotEmpty()) return it }
         return null
+    }
+    private fun requestShellListing(dir: File) {
+        val path = dir.absolutePath
+        synchronized(shellListPending) {
+            if (path in shellListPending) return
+            synchronized(shellListCache) {
+                if (shellListCache.containsKey(path)) return
+            }
+            shellListPending.add(path)
+        }
+        val generation = cacheGeneration
+        thread {
+            val kids = lsChildren(dir, root = false)
+            synchronized(shellListPending) { shellListPending.remove(path) }
+            if (kids != null && generation == cacheGeneration) {
+                synchronized(shellListCache) { shellListCache[path] = kids.toList() }
+                runOnUiThread {
+                    if (tab == "file" && categoryFilter == null && !searchActive &&
+                        currentDir.absolutePath == path) {
+                        preserveScroll(); showFiles()
+                    }
+                }
+            }
+        }
     }
     private fun lsChildren(dir: File, root: Boolean): Array<File>? = try {
         // Nomi delimitati da NUL: newline/spazi nei nomi non rompono il
@@ -4176,6 +4481,10 @@ class MainActivity : Activity() {
             synchronized(rootListPending) { rootListPending.remove(path) }
             if (kids != null && generation == cacheGeneration) {
                 rootListCache[path] = kids.toList()
+                while (rootListCache.size > 64) {
+                    val eldest = rootListCache.keys.firstOrNull { it != path } ?: break
+                    rootListCache.remove(eldest)
+                }
                 folderCountCache[path] = kids.size
                 runOnUiThread {
                     if (tab == "file" && categoryFilter == null &&
@@ -4187,23 +4496,27 @@ class MainActivity : Activity() {
     /** Genitore navigabile fino alla radice /: /storage/emulated/0 -> ... -> /storage -> /. */
     private fun parentFolder(dir: File): File? =
         if (dir.absolutePath == "/") null else dir.parentFile
-    private fun navigateTo(dir: File, record: Boolean = true) {
+    private fun navigateTo(dir: File, record: Boolean = true,
+        preserveSelection: Boolean = false) {
         if (record && dir.absolutePath != currentDir.absolutePath) {
             navBackStack.add(currentDir.absolutePath)
-            if (navBackStack.size > 100) navBackStack.removeAt(0)
+            while (navBackStack.size > 50) navBackStack.removeAt(0)
             navForwardStack.clear()
         }
-        selected.clear(); currentDir = dir; categoryFilter = null; searchActive = false; searchRoot = null; fileSearchOpen = false
+        if (!preserveSelection) selected.clear()
+        currentDir = dir; categoryFilter = null; searchActive = false; searchRoot = null; fileSearchOpen = false
         savedScrollY = 0; restoreScroll = true; tab = "file"; buildBottomNav(); showFiles()
     }
     private fun navBack() {
         val prev = navBackStack.removeLastOrNull() ?: return
         navForwardStack.add(currentDir.absolutePath)
+        while (navForwardStack.size > 50) navForwardStack.removeAt(0)
         navigateTo(File(prev), record = false)
     }
     private fun navForward() {
         val next = navForwardStack.removeLastOrNull() ?: return
         navBackStack.add(currentDir.absolutePath)
+        while (navBackStack.size > 50) navBackStack.removeAt(0)
         navigateTo(File(next), record = false)
     }
     /** Vai al percorso scritto: cartella = entra, file = apri la sua cartella. */
@@ -4270,7 +4583,7 @@ class MainActivity : Activity() {
             preserveScroll(); onView()
         })
         content.addView(HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false; addView(actions)
+            isHorizontalScrollBarEnabled = true; isScrollbarFadingEnabled = false; scrollBarStyle = View.SCROLLBARS_OUTSIDE_INSET; setPadding(0, 0, 0, dp(10)); clipToPadding = false; addView(actions)
         }, lp().apply { bottomMargin = dp(8) })
     }
     private fun displayFolderName(dir: File): String {
@@ -4288,7 +4601,7 @@ class MainActivity : Activity() {
         // Pillole strette in larghezza, ma altezza toccabile e testo
         // non schiacciato (prima 30dp: bersaglio piccolo, discendenti tagliate).
         textSize = 12.5f * fontScale(); setPadding(dp(10), dp(6), dp(10), dp(6))
-        minHeight = dp(40); minimumHeight = dp(40); minWidth = 0; maxLines = 1
+        minHeight = dp(48); minimumHeight = dp(48); minWidth = 0; maxLines = 1
     }
     private fun bookmarksPanel() {
         if (!prefBool("bookmarks_panel", true)) return
@@ -4310,7 +4623,7 @@ class MainActivity : Activity() {
             row.addView(chip, lp(ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(6) })
         }
         content.addView(HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false; addView(row)
+            isHorizontalScrollBarEnabled = true; isScrollbarFadingEnabled = false; scrollBarStyle = View.SCROLLBARS_OUTSIDE_INSET; setPadding(0, 0, 0, dp(10)); clipToPadding = false; addView(row)
         }, lp().apply { bottomMargin = dp(4) })
     }
     private fun fileHeader(base: File) {
@@ -4434,12 +4747,12 @@ class MainActivity : Activity() {
                 showFab()
                 content.addView(label("${t(filter.first)} • ${results.size} ${t("files_word")} • ${fmt(results.sumOf { it.length() })}", 18f, ink, true)
                     .apply { setPadding(0, 0, 0, dp(8)) })
-                val shown = sortFiles(results).take(300)
+                val shown = sortFiles(results)
                 listActionsRow({ shown }, { showFiles() }, { showFiles() })
                 addFiles(shown, showPath = true)
                 if (restoreScroll) { restoreScroll = false; scrollView.post { scrollView.scrollTo(0, savedScrollY) } }
             }
-            val cached = categoryCache[filter.first]?.filter { it.exists() }
+            val cached = categoryCache[filter.first]
             if (cached != null) {
                 render(cached)
             } else {
@@ -4478,7 +4791,7 @@ class MainActivity : Activity() {
             preserveScroll(); showFiles()
         })
         content.addView(HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false; addView(actionsInner)
+            isHorizontalScrollBarEnabled = true; isScrollbarFadingEnabled = false; scrollBarStyle = View.SCROLLBARS_OUTSIDE_INSET; setPadding(0, 0, 0, dp(10)); clipToPadding = false; addView(actionsInner)
         }, lp().apply { bottomMargin = dp(10) })
 
         val children = (listing ?: emptyArray())
@@ -4544,18 +4857,12 @@ class MainActivity : Activity() {
             act(t("details")) { details(files[0]) }
         }
         if (files.any { it.isFile }) act(t("move_to_trash")) { trashSelected(files) }
-        // P0: solo righe davvero attaccate alla finestra corrente.
-        // rowViews può contenere residui di schermate precedenti: quelli
-        // non devono mai entrare in "Seleziona tutto".
-        val visiblePaths = rowViews.entries
-            .filter { it.value.first.parent != null && it.value.first.isAttachedToWindow }
-            .map { it.key }
+        // Seleziona tutto = INTERA lista corrente (displayedFiles),
+        // anche le pagine non ancora create dal "Mostra altro".
+        val visiblePaths = displayedFiles.map { it.absolutePath }
         val allVisibleSelected = visiblePaths.isNotEmpty() && visiblePaths.all { it in selected }
         act(if (allVisibleSelected) t("deselect_all") else t("select_all")) {
-            // Ricalcola al tap: la lista può essere cambiata nel frattempo.
-            val nowVisible = rowViews.entries
-                .filter { it.value.first.parent != null && it.value.first.isAttachedToWindow }
-                .map { it.key }
+            val nowVisible = displayedFiles.map { it.absolutePath }
             if (nowVisible.isNotEmpty() && nowVisible.all { it in selected }) {
                 selected.removeAll(nowVisible.toSet())
                 for (path in nowVisible) setRowSelected(path, false)
@@ -4569,7 +4876,7 @@ class MainActivity : Activity() {
         }
         act("✕") { selected.clear(); refresh() }
         bar.addView(HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false; addView(row)
+            isHorizontalScrollBarEnabled = true; isScrollbarFadingEnabled = false; scrollBarStyle = View.SCROLLBARS_OUTSIDE_INSET; setPadding(0, 0, 0, dp(10)); clipToPadding = false; addView(row)
         })
         overlay.removeAllViews(); hideFab()
         bar.elevation = dp(12).toFloat()
@@ -4589,7 +4896,9 @@ class MainActivity : Activity() {
         }
         bar.addView(label("${files.size} ${if (isCut) t("to_move") else t("to_copy")}", 15f, ink, true).apply { maxLines = 1 },
             lp(0, ViewGroup.LayoutParams.WRAP_CONTENT).apply { weight = 1f })
-        bar.addView(btn(t("paste"), gold, onGold) { pasteHere() },
+        bar.addView(btn(
+            if (prefBool("paste_interactive", true)) t("paste_in") else t("paste"),
+            gold, onGold) { pasteHere() },
             lp(ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(8) })
         bar.addView(btn("✕", cardBg, ink) { clipboard = null; overlay.removeAllViews(); hideFab(); refresh() })
         bar.elevation = dp(12).toFloat()
@@ -4618,16 +4927,21 @@ class MainActivity : Activity() {
         pasteTo(files, isCut, destDir)
     }
     private fun pasteTo(files: List<File>, isCut: Boolean, destDir: File) {
-        val conflicts = files.filter { File(destDir, it.name).exists() }
-        if (conflicts.isNotEmpty() && prefBool("confirm_overwrite", true)) {
-            dialog().setTitle(t("confirm_overwrite_t"))
-                .setMessage("${conflicts.size} ${t("files_exist_in")} ${displayFolderName(destDir)}:\n" + conflicts.joinToString("\n") { it.name })
-                .setPositiveButton(t("overwrite")) { _, _ -> doPaste(files, isCut, destDir, true) }
-                .setNeutralButton(t("rename_word")) { _, _ -> doPaste(files, isCut, destDir, false) }
-                .setNegativeButton(t("cancel"), null).show()
-            return
+        // Controllo conflitti fuori dal thread UI (stat su ogni file).
+        thread {
+            val conflicts = files.filter { SafeFileOps.existsNoFollow(File(destDir, it.name)) }
+            runOnUiThread {
+                if (conflicts.isNotEmpty() && prefBool("confirm_overwrite", true)) {
+                    dialog().setTitle(t("confirm_overwrite_t"))
+                        .setMessage("${conflicts.size} ${t("files_exist_in")} ${displayFolderName(destDir)}:\n" + conflicts.joinToString("\n") { it.name })
+                        .setPositiveButton(t("overwrite")) { _, _ -> doPaste(files, isCut, destDir, true) }
+                        .setNeutralButton(t("rename_word")) { _, _ -> doPaste(files, isCut, destDir, false) }
+                        .setNegativeButton(t("cancel"), null).show()
+                } else {
+                    doPaste(files, isCut, destDir, !prefBool("confirm_overwrite", true))
+                }
+            }
         }
-        doPaste(files, isCut, destDir, !prefBool("confirm_overwrite", true))
     }
     private fun doPaste(files: List<File>, isCut: Boolean, destDir: File, overwrite: Boolean) {
         val clipboardAtStart = clipboard
@@ -4650,6 +4964,7 @@ class MainActivity : Activity() {
                 }
                 val reservedNames = mutableSetOf<String>()
                 for (f in planned) {
+                    if (operationCancelled()) { remaining.add(f); continue }
                     // Nomi destinazione riservati dentro lo stesso incolla:
                     // due sorgenti omonime non si sovrascrivono tra loro.
                     var preferred = f.name
@@ -4663,6 +4978,23 @@ class MainActivity : Activity() {
                         }
                     }
                     reservedNames.add(preferred)
+                    // P0: overwrite su antenato/sorgente/dentro la sorgente
+                    // rifiutato SEMPRE, anche root/privilegiato: cancellare
+                    // la destinazione cancellerebbe la sorgente stessa.
+                    val destFile = File(destDir, preferred)
+                    val srcCanon = SafeFileOps.canonical(f).path
+                    val destCanon = SafeFileOps.canonical(destFile).path
+                    val destDirCanon = SafeFileOps.canonical(destDir).path
+                    val ancestorOverwrite = overwrite &&
+                        (destCanon == srcCanon ||
+                            srcCanon.startsWith(destCanon + "/") ||
+                            destCanon.startsWith(srcCanon + "/"))
+                    val intoItself = f.isDirectory &&
+                        (destDirCanon == srcCanon ||
+                            destDirCanon.startsWith(srcCanon + "/"))
+                    if (ancestorOverwrite || intoItself) {
+                        failed++; remaining.add(f); continue
+                    }
                     val result = SafeFileOps.pasteOne(
                         source = f,
                         destDir = destDir,
@@ -4673,7 +5005,8 @@ class MainActivity : Activity() {
                     )
                     var committedDest = if (result.committed) result.dest else null
                     var sourceGone = result.sourceRemoved || result.alreadyThere
-                    if (!result.committed && privilegedAllowedFor(f.absolutePath) &&
+                    if (!result.committed && !operationCancelled() &&
+                        privilegedAllowedFor(f.absolutePath) &&
                         privilegedAllowedFor(File(destDir, preferred).absolutePath)) {
                         val rootDest = rootPaste(f, destDir, preferred, isCut, overwrite)
                         if (rootDest != null) {
@@ -4792,13 +5125,17 @@ class MainActivity : Activity() {
                 beginOperation()
                 thread {
                     var moved = 0
+                    val movedPaths = mutableListOf<String>()
                     withFileOperationLock {
                     try {
-                        for (f in realFiles) if (moveToTrash(f)) moved++
+                        for (f in realFiles) {
+                            if (operationCancelled()) break
+                            if (moveToTrash(f)) { moved++; movedPaths.add(f.absolutePath) }
+                        }
                     } catch (e: Exception) { } finally { endOperation() }
                     }
                     runOnUiThread {
-                        selected.removeAll(realFiles.map { it.absolutePath }.toSet())
+                        purgeReferences(movedPaths)
                         if (selected.isEmpty()) { overlay.removeAllViews(); hideFab() }
                         toast(if (moved == realFiles.size) "$moved ${t("moved_trash")}"
                               else "$moved/${realFiles.size} ${t("moved_trash")}")
@@ -4816,8 +5153,10 @@ class MainActivity : Activity() {
             } else Intent(Intent.ACTION_SEND_MULTIPLE).apply {
                 type = "*/*"; putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
             }
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            startActivity(Intent.createChooser(intent, t("share_with")))
+            grantClip(intent, uris, t("share_with"))
+            val chooser = Intent.createChooser(intent, t("share_with"))
+            grantClip(chooser, uris, t("share_with"))
+            startActivity(chooser)
         } catch (e: Exception) { toast(t("share_fail")) }
     }
     private fun mimeOf(f: File) = MimeTypeMap.getSingleton()
@@ -4827,27 +5166,29 @@ class MainActivity : Activity() {
             if (f.extension.lowercase(Locale.ROOT) in setOf("apks","xapk","apkm")) { installApks(f); return }
             if (f.extension.lowercase(Locale.ROOT) == "pdf") { viewPdf(f); return }
             if (f.extension.lowercase(Locale.ROOT) in setOf("mp3","wav","ogg","flac","m4a","aac","opus")) { playAudio(f); return }
+            if (f.extension.lowercase(Locale.ROOT) == "obb") {
+                toast(t("split_obb_unsupported"), true); return
+            }
             if (f.extension.lowercase(Locale.ROOT) in setOf("zip","rar","7z","tar","gz","tgz","xz")) {
-                if (prefBool("open_archive_external", false)) openArchiveExternal(f) else showFileMenu(f)
+                // Tap: rar/7z/xz esterni onesti (niente viewer interno
+                // finto); zip/tar/gz/tgz viewer interno. La preferenza
+                // "apri archivi con app esterna" resta rispettata.
+                val ext = f.extension.lowercase(Locale.ROOT)
+                if (prefBool("open_archive_external", false) ||
+                    ext in setOf("rar", "7z", "xz")) openArchiveExternal(f)
+                else viewZip(f)
                 return
             }
             if (f.extension.lowercase(Locale.ROOT) in setOf("txt","log","md","json","xml","csv","ini","sh","kt","java","py","html","css","js","php")) { viewText(f); return }
             if (f.extension.lowercase(Locale.ROOT) in setOf("jpg","jpeg","png","webp","gif","bmp","heic")) { viewImage(f, externalPreview); return }
             if (isVideoFile(f)) { playVideo(f, if (externalPreview) listOf(f) else null); return }
             val isApk = f.extension.lowercase(Locale.ROOT) == "apk"
-            if (isApk) {
-                val view = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(FileShareProvider.uriFor("$packageName.fileprovider", f),
-                        "application/vnd.android.package-archive")
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                startActivity(view)
-                return
-            }
+            val uri = FileShareProvider.uriFor("$packageName.fileprovider", f)
             startActivity(Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(FileShareProvider.uriFor("$packageName.fileprovider", f),
+                setDataAndType(uri,
                     if (isApk) "application/vnd.android.package-archive" else mimeOf(f))
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                grantClip(this, listOf(uri), f.name)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             })
         } catch (e: Exception) { toast(t("no_app_open") + ": " + (e.message ?: "")) }
     }
@@ -4987,38 +5328,119 @@ class MainActivity : Activity() {
             var sessionId = -1
             var session: android.content.pm.PackageInstaller.Session? = null
             var committed = false
+            var tmpDir: File? = null
             try {
-                val params = android.content.pm.PackageInstaller.SessionParams(
-                    android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-                sessionId = installer.createSession(params)
-                session = installer.openSession(sessionId)
-                var count = 0
+                // Validazione COMPLETA prima di creare la sessione:
+                // OBB rifiutati onestamente, max 64 APK / 4 GiB totali,
+                // duplicati rifiutati, stesso package/version/firma
+                // SHA-256, base presente, ABI compatibile.
+                data class Part(val name: String, val file: File)
+                val parts = mutableListOf<Part>()
+                tmpDir = File(cacheDir, "install-splits-" + java.util.UUID.randomUUID())
+                    .apply { mkdirs() }
+                var totalBytes = 0L
                 java.util.zip.ZipFile(f).use { zip ->
-                    val entries = zip.entries()
-                    while (entries.hasMoreElements()) {
-                        val e = entries.nextElement()
-                        if (!e.isDirectory && e.name.lowercase(Locale.ROOT).endsWith(".apk")) {
-                            val name = e.name.substringAfterLast('/')
-                            session!!.openWrite(name, 0, e.size).use { out ->
-                                zip.getInputStream(e).use { it.copyTo(out) }
-                                session!!.fsync(out)
+                    val entries = zip.entries().toList()
+                        .filter { !it.isDirectory }
+                    if (entries.any { it.name.lowercase(Locale.ROOT).endsWith(".obb") })
+                        throw Exception(t("split_obb_unsupported"))
+                    val apkEntries = entries.filter {
+                        it.name.lowercase(Locale.ROOT).endsWith(".apk")
+                    }
+                    if (apkEntries.isEmpty()) {
+                        runOnUiThread { toast(t("apks_no_apk")) }
+                        return@thread
+                    }
+                    if (apkEntries.size > 64) throw Exception(t("split_too_many"))
+                    val seenNames = mutableSetOf<String>()
+                    for (e in apkEntries) {
+                        val name = e.name.substringAfterLast('/')
+                        if (!seenNames.add(name.lowercase(Locale.ROOT)))
+                            throw Exception(t("split_duplicate"))
+                        if (e.size > 4L * 1024 * 1024 * 1024)
+                            throw Exception(t("split_too_big"))
+                    }
+                    for (e in apkEntries) {
+                        val name = safeIncomingName(e.name.substringAfterLast('/'))
+                        val out = File(tmpDir, name)
+                        zip.getInputStream(e).use { input ->
+                            out.outputStream().use { output ->
+                                val buf = ByteArray(65536)
+                                while (true) {
+                                    val n = input.read(buf); if (n < 0) break
+                                    totalBytes += n
+                                    if (totalBytes > 4L * 1024 * 1024 * 1024)
+                                        throw Exception(t("split_too_big"))
+                                    output.write(buf, 0, n)
+                                }
                             }
-                            count++
                         }
+                        parts.add(Part(name, out))
                     }
                 }
-                if (count == 0) {
-                    try { installer.abandonSession(sessionId) } catch (_: Exception) { }
-                    committed = true // gia' abbandonata: niente doppio abandon
-                    runOnUiThread { toast(t("apks_no_apk")) }
-                    return@thread
+                var pkg: String? = null
+                var version = -1L
+                var signers: Set<String>? = null
+                var hasBase = false
+                val splitNames = mutableSetOf<String>()
+                val abiTokens = mapOf(
+                    "arm64_v8a" to "arm64-v8a", "armeabi_v7a" to "armeabi-v7a",
+                    "armeabi" to "armeabi", "x86_64" to "x86_64", "x86" to "x86")
+                val abiSplits = mutableSetOf<String>()
+                for (part in parts) {
+                    val info = packageManager.getPackageArchiveInfo(part.file.absolutePath, 0)
+                        ?: throw Exception(t("split_invalid") + ": " + part.name)
+                    val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode
+                        else @Suppress("DEPRECATION") info.versionCode.toLong()
+                    val partSigners = signerInfo(info.packageName, part.file.absolutePath)
+                        ?.current?.takeIf { it.isNotEmpty() }
+                        ?: throw Exception(t("split_mismatch"))
+                    if (pkg == null) {
+                        pkg = info.packageName; version = code; signers = partSigners
+                    } else if (info.packageName != pkg || code != version ||
+                        partSigners != signers) {
+                        throw Exception(t("split_mismatch"))
+                    }
+                    val splits = info.splitNames?.toList().orEmpty()
+                    if (splits.isEmpty()) {
+                        if (hasBase) throw Exception(t("split_duplicate"))
+                        hasBase = true
+                    }
+                    for (s in splits) {
+                        if (!splitNames.add(s)) throw Exception(t("split_duplicate"))
+                        for ((token, abi) in abiTokens) {
+                            if (s.lowercase(Locale.ROOT).contains(token)) abiSplits.add(abi)
+                        }
+                    }
+                    val lowerName = part.name.lowercase(Locale.ROOT)
+                    for ((token, abi) in abiTokens) {
+                        if (lowerName.contains(token)) abiSplits.add(abi)
+                    }
+                }
+                if (!hasBase) throw Exception(t("split_no_base"))
+                if (abiSplits.isNotEmpty() &&
+                    abiSplits.none { it in Build.SUPPORTED_ABIS.toList() })
+                    throw Exception(t("split_abi_incompatible"))
+                // Solo ora la sessione: niente sessioni abbandonate da
+                // pacchetti invalidi.
+                val params = android.content.pm.PackageInstaller.SessionParams(
+                    android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+                pkg?.let { params.setAppPackageName(it) }
+                params.setSize(totalBytes)
+                sessionId = installer.createSession(params)
+                session = installer.openSession(sessionId)
+                for (part in parts) {
+                    session!!.openWrite(part.name, 0, part.file.length()).use { out ->
+                        part.file.inputStream().use { it.copyTo(out) }
+                        session!!.fsync(out)
+                    }
                 }
                 val intent = Intent(this, InstallResultReceiver::class.java).apply { action = InstallResultReceiver.ACTION_INSTALL_RESULT }
                 val pi = android.app.PendingIntent.getBroadcast(this, sessionId, intent,
                     android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE)
                 session!!.commit(pi.intentSender)
                 committed = true
-                runOnUiThread { toast("${t("install_started")} ($count ${t("parts_word")}): ${t("install_confirm_system")}") }
+                runOnUiThread { toast("${t("install_started")} (${parts.size} ${t("parts_word")}): ${t("install_confirm_system")}") }
             } catch (e: Exception) {
                 if (!committed && sessionId >= 0) try {
                     installer.abandonSession(sessionId)
@@ -5026,6 +5448,7 @@ class MainActivity : Activity() {
                 runOnUiThread { toast(t("apks_install_failed") + ": " + (e.message ?: "")) }
             } finally {
                 try { session?.close() } catch (_: Exception) { }
+                tmpDir?.let { SafeFileOps.deleteTree(it) }
                 deleteInstallCacheCopy(f)
             }
         }
@@ -5036,22 +5459,24 @@ class MainActivity : Activity() {
         val mp = android.media.MediaPlayer()
         player = mp
         try {
-            mp.setDataSource(f.absolutePath); mp.prepare()
+            mp.setDataSource(f.absolutePath)
         } catch (e: Exception) { toast(t("share_fail")); return }
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(16), dp(20), dp(8)) }
         layout.addView(label(f.name, 16f, ink, true).apply { maxLines = 2 })
         fun fmtTime(ms: Int) = String.format(Locale.ROOT, "%d:%02d", ms / 60000, (ms / 1000) % 60)
-        val timeLabel = label("0:00 / ${fmtTime(mp.duration)}", 13f, muted)
+        val timeLabel = label("0:00 / 0:00", 13f, muted)
         layout.addView(timeLabel.apply { setPadding(0, dp(8), 0, 0) })
-        val seek = android.widget.SeekBar(this).apply { max = mp.duration; minimumHeight = dp(48); progressTintList = android.content.res.ColorStateList.valueOf(gold); progressBackgroundTintList = android.content.res.ColorStateList.valueOf(line); thumbTintList = android.content.res.ColorStateList.valueOf(gold) }
+        val seek = android.widget.SeekBar(this).apply { max = 0; minimumHeight = dp(48); progressTintList = android.content.res.ColorStateList.valueOf(gold); progressBackgroundTintList = android.content.res.ColorStateList.valueOf(line); thumbTintList = android.content.res.ColorStateList.valueOf(gold) }
         layout.addView(seek)
+        var prepared = false
         val playBtn = btn("▶ " + t("play"), gold, onGold) {
-            if (mp.isPlaying) { mp.pause() } else { mp.start() }
+            if (!prepared) return@btn
+            try { if (mp.isPlaying) mp.pause() else mp.start() } catch (e: Exception) { }
         }
         layout.addView(playBtn, lp().apply { topMargin = dp(10) })
         seek.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser) mp.seekTo(progress)
+                if (fromUser && prepared) try { mp.seekTo(progress) } catch (e: Exception) { }
             }
             override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
             override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
@@ -5067,8 +5492,19 @@ class MainActivity : Activity() {
                 } catch (e: Exception) { }
             }
         }
-        handler.post(updater)
-        mp.start()
+        // prepareAsync: durata/seek/start solo in onPrepared, mai
+        // prepare() sincrono sul thread UI.
+        mp.setOnPreparedListener {
+            prepared = true
+            seek.max = mp.duration
+            timeLabel.text = "0:00 / ${fmtTime(mp.duration)}"
+            try { mp.start() } catch (e: Exception) { }
+            handler.post(updater)
+        }
+        mp.setOnErrorListener { _, _, _ ->
+            toast(t("share_fail")); true
+        }
+        try { mp.prepareAsync() } catch (e: Exception) { toast(t("share_fail")); return }
         dialog().setTitle(t("audio_player")).setView(layout)
             .setPositiveButton(t("close")) { _, _ ->
                 handler.removeCallbacks(updater)
@@ -5994,7 +6430,7 @@ class MainActivity : Activity() {
                         toolsRow.addView(b, lp(ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(6) })
                     }
                     box.addView(HorizontalScrollView(this).apply {
-                        isHorizontalScrollBarEnabled = false; addView(toolsRow)
+                        isHorizontalScrollBarEnabled = true; isScrollbarFadingEnabled = false; scrollBarStyle = View.SCROLLBARS_OUTSIDE_INSET; setPadding(0, 0, 0, dp(10)); clipToPadding = false; addView(toolsRow)
                     })
                     box.addView(label(t("pdf_hint"), 11f, muted).apply {
                         maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
@@ -6286,7 +6722,13 @@ class MainActivity : Activity() {
                         val opts = mutableListOf<Pair<String, () -> Unit>>()
                         if (last.exists() && last.length() > 0) opts.add(t("pdf_sign_last") to {
                             thread {
-                                val bmp = try { decodeBitmapScaled(last.readBytes()) } catch (e: Exception) { null }
+                                val bmp = try {
+                                    if (last.length() > 32L * 1024 * 1024) null
+                                    else last.inputStream().use { input ->
+                                        readBytesCapped(input, 32L * 1024 * 1024)
+                                            ?.let { decodeBitmapScaled(it) }
+                                    }
+                                } catch (e: Exception) { null }
                                 runOnUiThread {
                                     if (bmp != null) placeSignature(at, bmp.width.toFloat() / maxOf(1, bmp.height), emptyList(), bmp)
                                     else toast(t("preview_unavailable"))
@@ -6493,7 +6935,12 @@ class MainActivity : Activity() {
 
     private fun viewText(f: File) {
         thread {
-            val text = try { f.readText().take(200000) } catch (e: Exception) { "" }
+            val text = try {
+                val bytes = f.inputStream().use { input ->
+                    readBytesCapped(input, 512L * 1024) ?: ByteArray(0)
+                }
+                String(bytes, Charsets.UTF_8).take(200_000)
+            } catch (e: Exception) { "" }
             runOnUiThread {
                 val tv = label(text.ifEmpty { "(vuoto)" }, 14f, ink).apply { setPadding(dp(16), dp(12), dp(16), dp(12)) }
                 dialog().setTitle(f.name).setView(ScrollView(this).apply { addView(tv) })
@@ -6798,7 +7245,12 @@ class MainActivity : Activity() {
                         f.renameTo(dest) && dest.exists() -> {
                             notifyMediaRemoved(listOf(f.absolutePath))
                             notifyMediaAdded(listOf(dest.absolutePath))
-                            selected.clear(); toast(t("renamed")); refresh(true)
+                            // Via riferimenti al vecchio percorso
+                            // (selezione/appunti/segnalibri), gli altri restano.
+                            val wasSelected = f.absolutePath in selected
+                            purgeReferences(listOf(f.absolutePath))
+                            if (wasSelected) selected.add(dest.absolutePath)
+                            toast(t("renamed")); refresh(true)
                         }
                         else -> toast(t("rename_fail") + ": " + f.absolutePath)
                     }
@@ -6914,7 +7366,7 @@ class MainActivity : Activity() {
                     if (b.text.isNullOrEmpty()) { b.visibility = View.GONE; continue }
                     val primary = which == AlertDialog.BUTTON_POSITIVE
                     b.isAllCaps = false; b.textSize = 14f * fontScale()
-                    b.maxLines = 1; b.ellipsize = android.text.TextUtils.TruncateAt.END
+                    b.maxLines = 2; b.ellipsize = android.text.TextUtils.TruncateAt.END
                     b.minWidth = 0; b.minimumWidth = 0
                     b.setTextColor(if (primary) onGold else ink)
                     b.background = rounded(if (primary) gold else cardBg, 12)
@@ -6939,6 +7391,22 @@ class MainActivity : Activity() {
                     }
                 }
             }
+            // Altezza max 90% schermo: se il contenuto la supera, la
+            // finestra si limita e il contenuto scorre dentro.
+            d.window?.decorView?.viewTreeObserver?.addOnGlobalLayoutListener(
+                object : android.view.ViewTreeObserver.OnGlobalLayoutListener {
+                    override fun onGlobalLayout() {
+                        val decor = d.window?.decorView ?: return
+                        decor.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                        val maxH = (resources.displayMetrics.heightPixels * 0.90f).toInt()
+                        if (decor.height > maxH) {
+                            val safeW = minOf(
+                                (resources.displayMetrics.widthPixels * 0.90f).toInt(),
+                                dp(560))
+                            d.window?.setLayout(safeW, maxH)
+                        }
+                    }
+                })
             return d
         }
     }
@@ -7214,7 +7682,8 @@ class MainActivity : Activity() {
                         val ok = gone
                         endOperation()
                         runOnUiThread {
-                            selected.remove(f.absolutePath)
+                            if (gone) purgeReferences(listOf(f.absolutePath))
+                            else selected.remove(f.absolutePath)
                             toast(if (ok && gone) t("done")
                                   else if (!hasAccess()) t("perm_needed")
                                   else t("share_fail") + ": " + f.name)
@@ -7226,6 +7695,10 @@ class MainActivity : Activity() {
         }
         when (menuContext) {
             "clean" -> {
+                items.add(t("open") to { openFile(f) })
+                f.parentFile?.let { parent ->
+                    items.add(t("go_to_folder") to { navigateTo(parent) })
+                }
                 items.add(t("details") to { details(f) })
                 items.add(t("share") to { shareFiles(listOf(f)) })
                 items.add(t("move_to_trash") to {
@@ -7238,7 +7711,9 @@ class MainActivity : Activity() {
                             val ok = !stale && moveToTrash(f)
                             endOperation()
                             runOnUiThread {
-                                overlay.removeAllViews(); hideFab(); checks.clear(); cleanSelectedPaths.clear()
+                                overlay.removeAllViews(); hideFab(); checks.clear()
+                                if (ok) purgeReferences(listOf(f.absolutePath))
+                                else cleanSelectedPaths.remove(f.absolutePath)
                                 toast(when {
                                     ok -> t("done")
                                     stale -> t("clean_stale_skipped")
@@ -7287,12 +7762,15 @@ class MainActivity : Activity() {
                 // 2) Funzioni specifiche del tipo
                 if (isApk) {
                     items.add(t("install_with") to {
+                        val uri = FileShareProvider.uriFor("$packageName.fileprovider", f)
                         val view = Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(FileShareProvider.uriFor("$packageName.fileprovider", f),
+                            setDataAndType(uri,
                                 "application/vnd.android.package-archive")
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            grantClip(this, listOf(uri), f.name)
                         }
-                        try { startActivity(Intent.createChooser(view, t("install_with"))) }
+                        val chooser = Intent.createChooser(view, t("install_with"))
+                        grantClip(chooser, listOf(uri), f.name)
+                        try { startActivity(chooser) }
                         catch (e: Exception) { toast(t("no_app_open")) }
                     })
                     items.add(t("clone_full") + "\u2026" to { cloneFullDialog(f) })
@@ -7351,7 +7829,8 @@ class MainActivity : Activity() {
                     thread {
                         val ok = try { moveToTrash(f) } finally { endOperation() }
                         runOnUiThread {
-                            selected.remove(f.absolutePath)
+                            if (ok) purgeReferences(listOf(f.absolutePath))
+                            else selected.remove(f.absolutePath)
                             toast(if (ok) t("done") else t("share_fail")); refresh(true)
                         }
                     }
@@ -7391,7 +7870,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply { addView(sheet) }
         scroll.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
             minOf(items.size * dp(60) + dp(110),
-                (resources.displayMetrics.heightPixels * 0.82f).toInt()))
+                (resources.displayMetrics.heightPixels * 0.72f).toInt()))
         dlg = dialog().setView(scroll).create()
         dlg.show()
     }
@@ -7400,16 +7879,16 @@ class MainActivity : Activity() {
     // telefono e come alternativa ai lettori interni.
     private fun openExternal(f: File) {
         try {
+            val uri = FileShareProvider.uriFor("$packageName.fileprovider", f)
             val view = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(FileShareProvider.uriFor("$packageName.fileprovider", f), mimeOf(f))
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                setDataAndType(uri, mimeOf(f))
+                grantClip(this, listOf(uri), f.name)
             }
             val others = packageManager.queryIntentActivities(view, 0)
                 .filter { it.activityInfo.packageName != packageName }
             if (others.isEmpty()) { toast(t("no_app_open")); return }
-            val chooser = Intent.createChooser(view, t("open_with")).apply {
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
+            val chooser = Intent.createChooser(view, t("open_with"))
+            grantClip(chooser, listOf(uri), f.name)
             if (Build.VERSION.SDK_INT >= 24) {
                 chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,
                     arrayOf(android.content.ComponentName(packageName, MainActivity::class.java.name)))
@@ -7419,31 +7898,33 @@ class MainActivity : Activity() {
     }
     private fun compressWithName(files: List<File>) {
         val input = EditText(this).apply {
-            setText(if (files.size == 1) files[0].nameWithoutExtension + ".zip" else "archivio.zip")
+            setText(if (files.size == 1) files[0].nameWithoutExtension + ".zip" else "archive.zip")
         }
         styleInput(input)
         dialog().setTitle(t("compress")).setView(input)
             .setPositiveButton("OK") { _, _ ->
-                val raw = input.text.toString().trim().ifEmpty { "archivio.zip" }
-                val name = safeIncomingName(raw, "archivio.zip")
+                val raw = input.text.toString().trim().ifEmpty { "archive.zip" }
+                val name = safeIncomingName(raw, "archive.zip")
                 compressZipNamed(files, if (name.endsWith(".zip", true)) name else "$name.zip")
             }.setNegativeButton(t("cancel"), null).show()
     }
     private fun compressZipNamed(files: List<File>, zipNameRaw: String) {
         // Nome sempre sanitizzato anche se chiamato da altre strade.
-        val zipName = safeIncomingName(zipNameRaw, "archivio.zip")
+        val zipName = safeIncomingName(zipNameRaw, "archive.zip")
             .let { if (it.endsWith(".zip", true)) it else "$it.zip" }
         val destDir = archiveDestDir(
             if (categoryFilter != null)
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                 else files.firstOrNull()?.parentFile ?: currentDir)
-        val selectionAtStart = selected.toSet()
+        val selectionAtStart = files.map { it.absolutePath }.toSet()
         beginOperation()
         thread {
             var ok = false
             var sourcesKept = false
             var partialZip = false
             var dest = File(destDir, zipName)
+            // Lock operazioni esteso a compressione (commit incluso).
+            fileOperationLock.lock()
             try {
                 destDir.mkdirs()
                 // P1 delete-after-ZIP: piano completo PRIMA di scrivere.
@@ -7519,6 +8000,8 @@ class MainActivity : Activity() {
                     java.util.zip.ZipOutputStream(staging.outputStream().buffered(), zipCharset()).use { zip ->
                         zip.setLevel(prefs.getInt("zip_level", 6))
                         for (entry in plan) {
+                            if (operationCancelled())
+                                throw Exception("operation_cancelled")
                             if (entry.isDir) {
                                 zip.putNextEntry(java.util.zip.ZipEntry(entry.rel + "/"))
                                 zip.closeEntry()
@@ -7540,6 +8023,7 @@ class MainActivity : Activity() {
                     val planFiles = plan.filter { !it.isDir }
                         .map { it.rel to it.size }.sortedBy { it.first }
                     if (zipEntries != planFiles) writtenComplete = false
+                    if (operationCancelled()) throw Exception("operation_cancelled")
                     val committed = SafeFileOps.commitStagingToUnique(staging, destDir, zipName)
                     if (committed != null) dest = committed
                     ok = committed != null
@@ -7566,11 +8050,13 @@ class MainActivity : Activity() {
             } catch (e: Exception) {
                 ok = false
             } finally {
+                fileOperationLock.unlock()
                 endOperation()
             }
             runOnUiThread {
                 selected.removeAll(selectionAtStart)
-                toast(if (ok && dest.exists() && dest.length() > 0)
+                toast(if (!ok && operationCancelled()) t("operation_cancelled")
+                      else if (ok && dest.exists() && dest.length() > 0)
                         "${t("done")}: ${dest.name} (${fmt(dest.length())}) → ${destDir.absolutePath}" +
                             when {
                                 sourcesKept -> "\n" + t("zip_sources_kept")
@@ -7592,6 +8078,7 @@ class MainActivity : Activity() {
         out.outputStream().use { output ->
             val buf = ByteArray(65536)
             while (true) {
+                if (operationCancelled()) throw Exception("operation_cancelled")
                 val n = input.read(buf); if (n < 0) break
                 if (n == 0) continue
                 budget[0] -= n
@@ -7606,13 +8093,17 @@ class MainActivity : Activity() {
         if (SafeFileOps.existsNoFollow(destDir) && !destDir.isDirectory)
             return listOf(destDir.name)
         if (!destDir.isDirectory) return emptyList()
+        // Iterativo (niente ricorsione su alberi profondi).
         val conflicts = mutableListOf<String>()
-        staging.walkTopDown().forEach { child ->
-            if (child == staging) return@forEach
+        val stack = ArrayDeque<File>()
+        staging.listFiles()?.forEach { stack.addLast(it) }
+        while (stack.isNotEmpty()) {
+            val child = stack.removeLast()
             val rel = child.relativeTo(staging).path
             val target = File(destDir, rel)
             if (SafeFileOps.existsNoFollow(target) &&
                 !(child.isDirectory && target.isDirectory)) conflicts.add(rel)
+            if (child.isDirectory) child.listFiles()?.forEach { stack.addLast(it) }
         }
         return conflicts
     }
@@ -7624,28 +8115,48 @@ class MainActivity : Activity() {
             } catch (e: Exception) { false }
         }
         if (!destDir.isDirectory) return false
-        fun merge(src: File, dst: File): Boolean {
-            if (src.isDirectory) {
-                if (!dst.exists() && !dst.mkdirs()) return false
-                if (!dst.isDirectory) return false
-                var ok = true
-                src.listFiles()?.forEach { if (!merge(it, File(dst, it.name))) ok = false }
-                return ok
-            }
-            if (SafeFileOps.existsNoFollow(dst)) return false
-            dst.parentFile?.mkdirs()
-            return try {
-                java.nio.file.Files.move(src.toPath(), dst.toPath()); true
-            } catch (e: Exception) { false }
+        // Merge iterativo: cartelle prima (per profondita'), poi file,
+        // mai sovrascrivere un file esistente.
+        var ok = true
+        val all = mutableListOf<File>()
+        val stack = ArrayDeque<File>()
+        staging.listFiles()?.forEach { stack.addLast(it) }
+        while (stack.isNotEmpty()) {
+            val child = stack.removeLast()
+            all.add(child)
+            if (child.isDirectory) child.listFiles()?.forEach { stack.addLast(it) }
         }
-        val ok = merge(staging, destDir)
+        fun depth(f: File) = f.relativeTo(staging).path.count { it == '/' }
+        for (src in all.filter { it.isDirectory }.sortedBy { depth(it) }) {
+            val dst = File(destDir, src.relativeTo(staging).path)
+            if (!dst.exists() && !dst.mkdirs()) ok = false
+            if (!dst.isDirectory) ok = false
+        }
+        if (ok) for (src in all.filter { !it.isDirectory }) {
+            if (operationCancelled()) { ok = false; break }
+            val dst = File(destDir, src.relativeTo(staging).path)
+            if (SafeFileOps.existsNoFollow(dst)) { ok = false; continue }
+            dst.parentFile?.mkdirs()
+            try {
+                java.nio.file.Files.move(src.toPath(), dst.toPath())
+            } catch (e: Exception) { ok = false }
+        }
         if (ok) SafeFileOps.deleteTree(staging)
         return ok
     }
     private fun extractZipTo(zipFile: File, destDir: File) {
-        val selectionAtStart = selected.toSet()
+        val selectionAtStart = setOf(zipFile.absolutePath)
         beginOperation()
         thread {
+            // Lock operazioni esteso a estrazione e commit.
+            fileOperationLock.lock()
+            try { extractZipToLocked(zipFile, destDir, selectionAtStart) }
+            finally { fileOperationLock.unlock() }
+        }
+    }
+    private fun extractZipToLocked(zipFile: File, destDir: File,
+        selectionAtStart: Set<String>) {
+        run {
             var count = 0
             var skipped = 0
             var ok = false
@@ -7676,6 +8187,8 @@ class MainActivity : Activity() {
                     ok = count >= 0
                 } else {
                     for (entry in ArchiveZip.list(zipFile, zipCharset())) {
+                        if (operationCancelled())
+                            throw Exception("operation_cancelled")
                         // Tetto estrazione ArchiveZip, con messaggio suo:
                         // prima stesso limite ma diceva "troppo grande".
                         if (++entries[0] > ArchiveZip.MAX_EXTRACT_ENTRIES)
@@ -7695,6 +8208,7 @@ class MainActivity : Activity() {
                     }
                     ok = true
                 }
+                if (ok && operationCancelled()) ok = false
                 if (ok) {
                     conflicts = extractionConflicts(staging, destDir)
                     if (conflicts.isNotEmpty()) ok = false
@@ -7800,16 +8314,16 @@ class MainActivity : Activity() {
                 "xz" -> "application/x-xz"
                 else -> mimeOf(f)
             }
+            val uri = FileShareProvider.uriFor("$packageName.fileprovider", f)
             val view = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(FileShareProvider.uriFor("$packageName.fileprovider", f), mime)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                setDataAndType(uri, mime)
+                grantClip(this, listOf(uri), f.name)
             }
             val others = packageManager.queryIntentActivities(view, 0)
                 .filter { it.activityInfo.packageName != packageName }
             if (others.isEmpty()) { toast(t("no_external_app")); return }
-            val chooser = Intent.createChooser(view, t("open_external")).apply {
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
+            val chooser = Intent.createChooser(view, t("open_external"))
+            grantClip(chooser, listOf(uri), f.name)
             if (Build.VERSION.SDK_INT >= 24) {
                 chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,
                     arrayOf(android.content.ComponentName(packageName, MainActivity::class.java.name)))
@@ -7818,6 +8332,7 @@ class MainActivity : Activity() {
         } catch (e: Exception) { toast(t("no_external_app") + ": " + (e.message ?: "")) }
     }
     private fun archiveErrorText(e: Exception): String = when {
+        e.message == "operation_cancelled" -> t("operation_cancelled")
         e is ArchiveZip.Unsupported && e.encrypted -> t("archive_encrypted")
         e is ArchiveZip.Unsupported -> t("archive_unsupported")
         e.message == "archive_unsupported" -> t("archive_unsupported")
@@ -7825,12 +8340,145 @@ class MainActivity : Activity() {
         e.message?.startsWith("xz_memory_limit") == true -> t("archive_unsupported")
         else -> t("archive_invalid")
     }
+    /** Elenco voci tar/tar.gz/tgz/gz per il viewer interno (sola
+     *  lettura header, niente estrazione per guardare). Voci sintetiche
+     *  ArchiveZip.Entry: entryIndex = ordine nel tar. */
+    private fun listTarEntries(file: File): List<ArchiveZip.Entry> {
+        val lower = file.name.lowercase(Locale.ROOT)
+        if (lower.endsWith(".gz") && !lower.endsWith(".tar.gz")) {
+            val name = file.name.dropLast(3).ifEmpty { "file" }
+            return listOf(ArchiveZip.Entry(name, false, -1, file.length(), 0, 0, 0))
+        }
+        val raw: java.io.InputStream = if (lower.endsWith(".tar"))
+            file.inputStream().buffered()
+        else java.util.zip.GZIPInputStream(file.inputStream().buffered())
+        val out = mutableListOf<ArchiveZip.Entry>()
+        raw.use { input ->
+            val header = ByteArray(512)
+            var pendingLong: String? = null
+            var pendingPax: String? = null
+            fun readBlock(): Boolean {
+                var off = 0
+                while (off < 512) {
+                    val n = input.read(header, off, 512 - off)
+                    if (n < 0) return off > 0
+                    off += n
+                }
+                return true
+            }
+            fun field(off: Int, len: Int): String {
+                val bytes = header.copyOfRange(off, off + len)
+                val end = bytes.indexOf(0).let { if (it < 0) len else it }
+                return String(bytes, 0, end, Charsets.UTF_8).trim()
+            }
+            fun octal(off: Int, len: Int): Long {
+                val s = field(off, len).trim()
+                if (s.isEmpty()) return 0L
+                // base-256 GNU per dimensioni grandi
+                if (header[off].toInt() and 0x80 != 0) {
+                    var v = (header[off].toInt() and 0x7f).toLong()
+                    for (i in off + 1 until off + len) v = (v shl 8) or (header[i].toLong() and 0xff)
+                    return v
+                }
+                return s.toLongOrNull(8) ?: 0L
+            }
+            fun skipData(size: Long): ByteArray? {
+                val padded = ((size + 511) / 512) * 512
+                if (size in 1..1_048_576) {
+                    val data = ByteArray(padded.toInt())
+                    var off = 0
+                    while (off < data.size) {
+                        val n = input.read(data, off, data.size - off)
+                        if (n < 0) break
+                        off += n
+                    }
+                    return data.copyOf(size.toInt())
+                }
+                skipFully(input, padded)
+                return null
+            }
+            while (readBlock()) {
+                if (header.all { it == 0.toByte() }) break
+                val size = octal(124, 12)
+                val type = header[156].toInt().toChar()
+                when (type) {
+                    'L' -> {
+                        val data = skipData(size)
+                        pendingLong = data?.let {
+                            String(it, Charsets.UTF_8).trimEnd('\u0000')
+                        }
+                        continue
+                    }
+                    'x' -> {
+                        val data = skipData(size)
+                        if (data != null) {
+                            val text = String(data, Charsets.UTF_8)
+                            val m = Regex("path=([^\n]+)").find(text)
+                            if (m != null) pendingPax = m.groupValues[1]
+                        }
+                        continue
+                    }
+                    'g', 'K' -> { skipData(size); continue }
+                }
+                var name = field(0, 100)
+                val prefix = field(345, 155)
+                if (prefix.isNotEmpty() && field(257, 6).startsWith("ustar"))
+                    name = "$prefix/$name"
+                name = pendingPax ?: pendingLong ?: name
+                pendingLong = null; pendingPax = null
+                if (name.isNotBlank() && name.length <= 8192) {
+                    val isDir = type == '5' || name.endsWith("/")
+                    out.add(ArchiveZip.Entry(
+                        if (isDir && !name.endsWith("/")) "$name/" else name,
+                        isDir, if (isDir) 0 else size, size, 0, 0,
+                        out.size.toLong()))
+                    if (out.size > 100_000) throw Exception("extract_too_many")
+                }
+                skipData(size)
+            }
+        }
+        return out
+    }
+    /** Estrae UNA voce tar/gz in cache per aprirla dal viewer. */
+    private fun extractTarEntry(file: File, entry: ArchiveZip.Entry,
+        destDir: File, cap: Long): File? {
+        val lower = file.name.lowercase(Locale.ROOT)
+        val budget = longArrayOf(cap)
+        val out = File(destDir, safeIncomingName(File(entry.name).name))
+        if (lower.endsWith(".gz") && !lower.endsWith(".tar.gz")) {
+            java.util.zip.GZIPInputStream(file.inputStream().buffered()).use { input ->
+                copyLimited(input, out, budget)
+            }
+            return out
+        }
+        // Riscansione fino alla voce richiesta (per nome+dimensione,
+        // prima occorrenza non ancora consumata non serve: i duplicati
+        // con stesso nome aprono la prima, dichiarato nel report).
+        val staging = File(destDir, ".tar-one-" + java.util.UUID.randomUUID())
+            .apply { mkdirs() }
+        try {
+            val entries = intArrayOf(0)
+            val skipped = intArrayOf(0)
+            val count = extractTarGz(file, staging, budget, entries, skipped)
+            if (count < 0) return null
+            val found = File(staging, entry.name)
+            if (!found.isFile || !isInsideDir(staging, found)) return null
+            val dest = SafeFileOps.moveToUnique(found, destDir, out.name)
+            return dest
+        } finally {
+            SafeFileOps.deleteTree(staging)
+        }
+    }
     private fun viewZip(zipFile: File) {
         thread {
             var entries: List<ArchiveZip.Entry> = emptyList()
             var error: String? = null
             try {
-                entries = ArchiveZip.list(zipFile, zipCharset())
+                val lower = zipFile.name.lowercase(Locale.ROOT)
+                entries = if (lower.endsWith(".tar") || lower.endsWith(".tar.gz") ||
+                    lower.endsWith(".tgz") || lower.endsWith(".gz"))
+                    listTarEntries(zipFile)
+                else ArchiveZip.list(zipFile, zipCharset())
             } catch (e: Exception) { error = archiveErrorText(e) }
             val tree = if (error == null) ArchiveBrowser.build(entries) else null
             runOnUiThread {
@@ -7941,6 +8589,7 @@ class MainActivity : Activity() {
                         }
                         rowItem.addView(icon)
                         if (thumbsOn && entry != null && !node.isDirectory &&
+                            zipFile.name.lowercase(Locale.ROOT).endsWith(".zip") &&
                             ext in setOf("jpg","jpeg","png","webp","gif","bmp")) {
                             val key = zipFile.absolutePath + "|" + zipFile.lastModified() + "|" +
                                 zipFile.length() + "!" + node.entryIndex + "|" + entry.name
@@ -7992,6 +8641,42 @@ class MainActivity : Activity() {
                                 layoutParams = LinearLayout.LayoutParams(dp(28), dp(48))
                             })
                         }
+                        // ⋮ per voce: Apri / Dettagli, target 48dp.
+                        rowItem.addView(label("\u22EE", 22f, muted).apply {
+                            gravity = Gravity.CENTER
+                            minWidth = dp(48); minHeight = dp(48)
+                            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+                            contentDescription = t("options") + ": " + node.name
+                            isClickable = true; isFocusable = true
+                            pressFeedback(this)
+                            setOnClickListener {
+                                haptic(this)
+                                sheetMenu(node.name,
+                                    listOf(t("open"), t("details"))) { pick ->
+                                    if (pick == 0) {
+                                        if (node.isDirectory) {
+                                            scrollByPath[nav.current] = zipScroll.scrollY
+                                            nav.enter(node.path)
+                                            shownCount = pageSize
+                                            render(0)
+                                        } else if (entry != null) {
+                                            scrollByPath[nav.current] = zipScroll.scrollY
+                                            openFromArchive(zipFile, entry)
+                                        }
+                                    } else {
+                                        dialog().setTitle(node.name)
+                                            .setMessage(
+                                                t("path") + ": " + node.path + "\n" +
+                                                t("size") + ": " + fmt(node.size) +
+                                                if (node.isDirectory)
+                                                    "\n" + node.fileCount + " " +
+                                                        t("files_word")
+                                                else "")
+                                            .setPositiveButton("OK", null).show()
+                                    }
+                                }
+                            }
+                        })
                         sheet.addView(rowItem, lp().apply { bottomMargin = dp(6) })
                     }
                     if (error == null && nodes.size > shownCount) {
@@ -8035,6 +8720,7 @@ class MainActivity : Activity() {
     private fun openFromArchive(zipFile: File, entry: ArchiveZip.Entry) {
         toast(t("opening_archive"))
         thread {
+            if (!operationInProgress) operationCancel.set(false)
             val tmpDir = File(externalCacheDir ?: cacheDir, "krylo-archive").apply { mkdirs() }
             var out: File? = null
             var openError: String? = null
@@ -8042,9 +8728,15 @@ class MainActivity : Activity() {
                 val free = try { tmpDir.usableSpace } catch (ex: Exception) { 0L }
                 val cap = minOf(4L * 1024 * 1024 * 1024,
                     if (free > 100L * 1024 * 1024) free - 100L * 1024 * 1024 else 0L)
-                out = ArchiveZip.open(zipFile, entry, cap).use { input ->
-                    SafeFileOps.writeStreamToUnique(input, tmpDir,
-                        safeIncomingName(File(entry.name).name), cap)
+                val lower = zipFile.name.lowercase(Locale.ROOT)
+                out = if (lower.endsWith(".tar") || lower.endsWith(".tar.gz") ||
+                    lower.endsWith(".tgz") || lower.endsWith(".gz")) {
+                    extractTarEntry(zipFile, entry, tmpDir, cap)
+                } else {
+                    ArchiveZip.open(zipFile, entry, cap).use { input ->
+                        SafeFileOps.writeStreamToUnique(input, tmpDir,
+                            safeIncomingName(File(entry.name).name), cap)
+                    }
                 }
                 out != null
             } catch (e: Exception) { openError = archiveErrorText(e); false }
@@ -8108,8 +8800,19 @@ class MainActivity : Activity() {
         compressWithName(files)
     }
     private fun extractZip(zipFile: File) {
+        // Prima voce letterale: Qui: Download/<nome>/ (cartella
+        // corrente al posto di Download se diversa).
+        val parent = zipFile.parentFile
+        val download = Environment.getExternalStoragePublicDirectory(
+            Environment.DIRECTORY_DOWNLOADS)
+        val hereName = when {
+            parent == null -> "Download"
+            parent.absolutePath == download.absolutePath -> "Download"
+            parent.name.isNotEmpty() -> parent.name
+            else -> parent.absolutePath
+        }
         sheetMenu(t("extract") + " " + zipFile.name, listOf(
-            "${t("extract_here_folder")} ${archiveBaseName(zipFile)}/",
+            "Qui: $hereName/${archiveBaseName(zipFile)}/",
             t("extract_here_plain"),
             "Download/${archiveBaseName(zipFile)}/",
             t("choose_folder")
@@ -8136,7 +8839,9 @@ class MainActivity : Activity() {
 
     // ---------- PULIZIA ----------
     private fun showCleanHome() {
-        overlay.removeAllViews(); hideFab(); checks.clear(); cleanSelectedPaths.clear()
+        // Selezione Pulizia preservata in navigazione; viene pulita
+        // (prune) sui risultati correnti in showResults.
+        overlay.removeAllViews(); hideFab(); checks.clear()
         // P0: risultati vecchi o con soglie cambiate non si riusano.
         // Scadenza breve (10 minuti); comunque ogni spostamento nel
         // cestino riverifica snapshot/hash subito prima (vedi sotto).
@@ -8156,7 +8861,7 @@ class MainActivity : Activity() {
         content.addView(c)
     }
     private fun startScan() {
-        overlay.removeAllViews(); hideFab(); checks.clear(); cleanSelectedPaths.clear()
+        overlay.removeAllViews(); hideFab(); checks.clear()
         content.removeAllViews()
         val c = card()
         c.addView(label(t("analyzing"), 17f, ink, true))
@@ -8191,8 +8896,9 @@ class MainActivity : Activity() {
             if (f.name.startsWith(".") || f.name.lowercase(Locale.ROOT) in placeholders) return@walkFiles
             val low = f.absolutePath.lowercase(Locale.ROOT)
             if ("/cache/" in low || "/.cache/" in low || "/code_cache/" in low) return@walkFiles
-            val key = try { f.canonicalPath } catch (e: Exception) { f.absolutePath }
-            if (seenPaths.add(key)) all.add(f)
+            // Niente canonicalPath per file: walkFiles dedup le cartelle
+            // per canonical, qui basta il percorso assoluto.
+            if (seenPaths.add(f.absolutePath)) all.add(f)
         }
         val flagged = LinkedHashMap<String, Found>()
         fun snapshot(f: File) = f.length() to f.lastModified()
@@ -8288,9 +8994,17 @@ class MainActivity : Activity() {
         }
     }
     private fun showResults(results: List<Found>, group: String? = null,
-        preserveSelection: Boolean = false) {
+        preserveSelection: Boolean = true) {
         cleanGroup = group; cleanReveal = null
-        checks.clear(); if (!preserveSelection) cleanSelectedPaths.clear()
+        checks.clear()
+        // Prune: resta selezionato solo cio' che e' nei risultati
+        // correnti (preserveSelection=false forza azzeramento esplicito).
+        if (!preserveSelection && group == null && results.isEmpty())
+            cleanSelectedPaths.clear()
+        else {
+            val current = results.map { it.file.absolutePath }.toSet()
+            cleanSelectedPaths.retainAll(current)
+        }
         overlay.removeAllViews(); hideFab(); content.removeAllViews()
         if (group == null && results.isNotEmpty()) {
             content.addView(label("${results.size} ${t("clean_analyzed")} \u2022 ${results.count { it.flagged }} ${t("clean_flagged")} \u2022 ${fmt(results.filter { it.flagged }.sumOf { it.file.length() })} ${t("recoverable")}", 18f, ink, true))
@@ -8343,7 +9057,7 @@ class MainActivity : Activity() {
             val thumb = ImageView(this).apply {
                 setImageResource(iconFor(item.file)); setColorFilter(folderTint(item.file))
                 scaleType = ImageView.ScaleType.CENTER_CROP
-                layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { rightMargin = dp(12) }
+                layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { rightMargin = dp(12) }
                 isLongClickable = true
                 contentDescription = item.file.name
                 setOnLongClickListener {
@@ -8368,6 +9082,12 @@ class MainActivity : Activity() {
                 if (withHaptic) haptic(row)
                 cleanSelectionBar(results, group, shown)
             }
+            row.contentDescription = item.file.name + ", " +
+                fmt(item.file.length()) + ", " + item.reason +
+                if (item.file.absolutePath in cleanSelectedPaths)
+                    ", " + t("selected_word") else ""
+            row.isSelected = item.file.absolutePath in cleanSelectedPaths
+            row.isClickable = true; row.isFocusable = true
             pressFeedback(row)
             row.setOnClickListener { toggle() }
             // Coerenza: pressione lunga sulla riga = selezione, come in
@@ -8447,6 +9167,7 @@ class MainActivity : Activity() {
             })
     }
     private fun decodeCleanPreview(f: File, maxDim: Int = 1280): android.graphics.Bitmap? {
+        if (f.length() > 32L * 1024 * 1024) return null
         val ext = f.extension.lowercase(Locale.ROOT)
         return try {
             when {
@@ -8666,12 +9387,12 @@ class MainActivity : Activity() {
             }
             cleanSelectionBar(results, group, shown)
         }.apply {
-            textSize = 13f; minHeight = dp(44); maxLines = 1
+            textSize = 13f; minHeight = dp(48); minimumHeight = dp(48); maxLines = 1
             setPadding(dp(6), dp(8), dp(6), dp(8))
             alpha = if (flaggedShown.isEmpty()) 0.45f else 1f
         }, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT).apply { weight = 1f; rightMargin = dp(8) })
         bar.addView(btn(t("move_to_trash"), gold, onGold) { moveCheckedToTrash(shown) }.apply {
-            textSize = 13f; minHeight = dp(44); maxLines = 1
+            textSize = 13f; minHeight = dp(48); minimumHeight = dp(48); maxLines = 1
             setPadding(dp(6), dp(8), dp(6), dp(8))
             alpha = if (selCount == 0) 0.45f else 1f
         }, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT).apply { weight = 1f })
@@ -8731,22 +9452,33 @@ class MainActivity : Activity() {
         // una copia parziale non resta mai con nome definitivo.
         val dest = SafeFileOps.moveToUnique(file, trashDir(), file.name)
         val ok = dest != null && !SafeFileOps.existsNoFollow(file)
+        if (ok && dest != null) {
+            // Origine per il ripristino nella cartella di provenienza.
+            prefs.edit().putString("trash_origin_" + dest.name,
+                file.parentFile?.absolutePath ?: "").apply()
+        }
         // Il file non e' piu' al percorso originale: via la riga
         // MediaStore, cosi' galleria/altri manager non lo vedono piu'.
         if (ok) notifyMediaRemoved(listOf(originalPath))
         return ok
     }
-    /** Ripristino dal cestino in Download, sicuro e fuori dal thread UI. */
+    /** Ripristino dal cestino nella cartella di origine (Download se
+     *  sconosciuta, es. file cestinati da versioni vecchie). */
     private fun restoreFromTrash(f: File) {
         beginOperation()
         thread {
             var dest: File? = null
             var ok = false
             withFileOperationLock {
-                val destDir = Environment.getExternalStoragePublicDirectory(
+                val origin = prefs.getString("trash_origin_" + f.name, null)
+                val originDir = origin?.let { File(it) }
+                val destDir = if (originDir != null && originDir.isDirectory)
+                    originDir
+                else Environment.getExternalStoragePublicDirectory(
                     Environment.DIRECTORY_DOWNLOADS)
                 dest = SafeFileOps.moveToUnique(f, destDir, f.name)
                 ok = dest != null && !SafeFileOps.existsNoFollow(f)
+                if (ok) prefs.edit().remove("trash_origin_" + f.name).apply()
             }
             endOperation()
             runOnUiThread {
@@ -8769,7 +9501,6 @@ class MainActivity : Activity() {
         dialog().setTitle(t("move_trash_q"))
             .setMessage(message)
             .setPositiveButton(t("move")) { _, _ ->
-                val cleanSelectionAtStart = cleanSelectedPaths.toSet()
                 beginOperation()
                 thread {
                     var moved = 0
@@ -8778,6 +9509,7 @@ class MainActivity : Activity() {
                     try {
                         val hashCache = mutableMapOf<String, String?>()
                         for (item in sel) {
+                            if (operationCancelled()) break
                             // Riverifica immediatamente prima: se il file
                             // (o il keeper) è cambiato dopo l'analisi, non
                             // si cestina sulla base di dati vecchi.
@@ -8787,9 +9519,8 @@ class MainActivity : Activity() {
                     } finally { endOperation() }
                     }
                     runOnUiThread {
-                        selected.removeAll(sel.map { it.file.absolutePath }.toSet())
+                        purgeReferences(sel.map { it.file.absolutePath })
                         overlay.removeAllViews(); hideFab(); checks.clear()
-                        cleanSelectedPaths.removeAll(cleanSelectionAtStart)
                         toast("$moved ${t("moved_trash")}")
                         if (stale > 0) toast(t("clean_stale_skipped"), true)
                         startScan()
@@ -8814,7 +9545,12 @@ class MainActivity : Activity() {
         content.addView(label("${files.size} ${t("files_word")} • ${fmt(files.sumOf { it.length() })}", 18f, ink, true))
         content.addView(label(t("trash_hint"), 14f, muted)
             .apply { setPadding(0, dp(4), 0, dp(14)) })
-        for (f in files) {
+        displayedFiles = files
+        var trashShown = 0
+        lateinit var trashMoreBtn: Button
+        fun addTrashChunk() {
+            val end = minOf(trashShown + 100, files.size)
+            for (f in files.subList(trashShown, end)) {
             val rowWrap = fileRow(f, menuContext = "trash")
             val row = rowWrap.getChildAt(0)
             // Cestino: niente selezione, pressione lunga = elimina per
@@ -8841,7 +9577,17 @@ class MainActivity : Activity() {
                 restoreFromTrash(f)
             }
             content.addView(rowWrap)
+            }
+            trashShown = end
+            if (trashShown < files.size) {
+                trashMoreBtn.text = t("show_more") + " (${files.size - trashShown})"
+                content.addView(trashMoreBtn, lp().apply { bottomMargin = dp(8) })
+            }
         }
+        trashMoreBtn = btn("", cardBg, ink) {
+            content.removeView(trashMoreBtn); addTrashChunk()
+        }.apply { minHeight = dp(48); minimumHeight = dp(48) }
+        addTrashChunk()
         trashBar(files.toList())
     }
     // Barra fissa Cestino sopra la navigazione: Svuota sempre raggiungibile,
@@ -8866,9 +9612,16 @@ class MainActivity : Activity() {
                         // delete() semplice falliva in silenzio sulle
                         // cartelle non vuote: ora ricorsivo e verificato.
                         var goneCount = 0
-                        for (f in files) if (deleteForeverReal(f)) goneCount++
+                        for (f in files) {
+                            if (operationCancelled()) break
+                            if (deleteForeverReal(f)) goneCount++
+                        }
                         endOperation()
                         runOnUiThread {
+                            purgeReferences(files.map { it.absolutePath })
+                            files.forEach {
+                                prefs.edit().remove("trash_origin_" + it.name).apply()
+                            }
                             invalidateCache()
                             toast(if (goneCount == files.size)
                                 "$goneCount ${t("files_word")} ${t("deleted_forever")}"
@@ -8878,7 +9631,7 @@ class MainActivity : Activity() {
                     }
                 }.setNegativeButton(t("cancel"), null).show()
         }.apply {
-            textSize = 13f; minHeight = dp(44); maxLines = 1
+            textSize = 13f; minHeight = dp(48); minimumHeight = dp(48); maxLines = 1
             setPadding(dp(6), dp(8), dp(6), dp(8))
         }, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT).apply { weight = 1f })
         overlay.removeAllViews(); hideFab()
@@ -8895,6 +9648,8 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             background = rounded(cardBg, 16); setPadding(dp(16), dp(14), dp(16), dp(14))
             minimumHeight = dp(56)
+            contentDescription = title + ". " + sub
+            isClickable = true; isFocusable = true
             pressFeedback(this)
             setOnClickListener { haptic(this); click() }
         }
@@ -8943,6 +9698,24 @@ class MainActivity : Activity() {
             }
         }
     }
+    private fun setAppIconMode(mode: String) {
+        prefs.edit().putString("app_icon", mode).apply()
+        val pm = packageManager
+        val staticAlias = android.content.ComponentName(this, "$packageName.LauncherStatic")
+        val dynamicAlias = android.content.ComponentName(this, "$packageName.LauncherDynamic")
+        val dynamic = mode == "dinamica"
+        // Abilita prima il nuovo alias, poi disabilita l'altro: mai doppia
+        // icona stabile e mai zero icone se il processo muore in mezzo.
+        pm.setComponentEnabledSetting(if (dynamic) dynamicAlias else staticAlias,
+            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            android.content.pm.PackageManager.DONT_KILL_APP)
+        pm.setComponentEnabledSetting(if (dynamic) staticAlias else dynamicAlias,
+            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            android.content.pm.PackageManager.DONT_KILL_APP)
+        toast(t("app_icon_changed"), true)
+        showSettings()
+    }
+
     private fun showSettings() {
         // Tracker 16/12: mantieni posizione dopo ogni operazione.
         if (tab == "impostazioni" && ::scrollView.isInitialized && !rebuildingSettings && content.childCount > 0)
@@ -8961,6 +9734,13 @@ class MainActivity : Activity() {
             val modes = listOf("sistema" to t("theme_system"), "chiaro" to t("theme_light"), "scuro" to t("theme_dark"))
             sheetMenu(t("theme"), modes.map { (if (it.first == themeMode) "✓ " else "") + it.second }) { w ->
                 themeMode = modes[w].first; recreate()
+            }
+        }
+        settingRow(t("app_icon") + ": " + if (prefs.getString("app_icon", "statica") == "dinamica") t("icon_dynamic") else t("icon_static"), t("app_icon_sub")) {
+            val opts = listOf("statica" to t("icon_static"), "dinamica" to t("icon_dynamic"))
+            val cur = prefs.getString("app_icon", "statica")
+            sheetMenu(t("app_icon"), opts.map { (if (it.first == cur) "✓ " else "") + it.second }) { w ->
+                setAppIconMode(opts[w].first)
             }
         }
         settingRow(t("language_title"), t("system_word") + ", Italiano, English, Español, Français, Deutsch, Português") {
@@ -9158,7 +9938,7 @@ class MainActivity : Activity() {
                 .mapIndexed { i, label -> if (types[i] == accessType()) "✓ $label" else label }
             sheetMenu(t("root_access_type"), labels) { w ->
                 prefs.edit().putString("root_access_type", types[w]).apply()
-                rootListCache.clear(); folderCountCache.clear()
+                rootListCache.clear(); folderCountCache.clear(); synchronized(shellListCache) { shellListCache.clear() }
                 if (types[w] == "su") showSettings() else requestShizukuPermission()
                 if (tab == "impostazioni") showSettings()
             }
@@ -9316,7 +10096,7 @@ class MainActivity : Activity() {
         var attempts = 0
         while (attempts < 6) {
             attempts++
-            require(current.startsWith("https://")) { "URL non https" }
+            require(UpdateLogic.isAllowedUpdateUrl(current)) { "URL fuori allowlist GitHub" }
             val conn = java.net.URL(current).openConnection() as java.net.HttpURLConnection
             conn.instanceFollowRedirects = false
             conn.connectTimeout = 10000
@@ -9328,7 +10108,7 @@ class MainActivity : Activity() {
             if (code in intArrayOf(301, 302, 303, 307, 308)) {
                 val loc = conn.getHeaderField("Location")
                 conn.disconnect()
-                if (loc.isNullOrEmpty() || !loc.startsWith("https://"))
+                if (loc.isNullOrEmpty() || !UpdateLogic.isAllowedUpdateUrl(loc))
                     throw Exception("redirect non sicuro")
                 current = loc
                 continue
@@ -9502,11 +10282,15 @@ class MainActivity : Activity() {
             13f, muted).apply { maxLines = 3; setPadding(0, dp(4), 0, 0) })
         if (cand.fallbackTag) box.addView(label(t("upd_no_code_warn"), 13f, gold)
             .apply { setPadding(0, dp(8), 0, 0) })
+        if (cand.signatureChange) box.addView(label(t("upd_sig_change_warn"), 14f, gold, true)
+            .apply { setPadding(0, dp(10), 0, 0) })
         // Note essenziali: via le righe tecniche versionCode/SHA.
         val notes = rel.body.lines().filter { line ->
             !line.contains("versionCode", ignoreCase = true) &&
                 !line.contains("sha-256", ignoreCase = true) &&
-                !line.contains("sha256", ignoreCase = true)
+                !line.contains("sha256", ignoreCase = true) &&
+                !line.contains("krylo-signature-change", ignoreCase = true) &&
+                !line.contains("new-signing-certificate", ignoreCase = true)
         }.joinToString("\n").trim().take(1200)
         box.addView(label(t("upd_notes"), 14f, ink, true)
             .apply { setPadding(0, dp(12), 0, dp(4)) })
@@ -9514,7 +10298,7 @@ class MainActivity : Activity() {
         box.addView(ScrollView(this).apply { addView(notesView) },
             lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(180)))
         dialog().setTitle(t("upd_available")).setView(box)
-            .setPositiveButton(t("upd_download_install")) { _, _ -> downloadUpdate(cand) }
+            .setPositiveButton(if (cand.signatureChange) t("upd_sig_download") else t("upd_download_install")) { _, _ -> downloadUpdate(cand) }
             .setNeutralButton(t("upd_open_release")) { _, _ ->
                 try {
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rel.htmlUrl)))
@@ -9641,9 +10425,17 @@ class MainActivity : Activity() {
                     archiveCode <= installedVersionCode())
                     throw Exception("PKG")
                 // P0: stessa firma dell'installata, o niente installazione.
+                // Eccezione dichiarata (beta 1.9.17): firma cambiata con
+                // certificato nuovo dichiarato nelle note: verifico quel
+                // certificato e salvo in Download, MAI installo sopra.
                 val installedSigner = signerInfo(packageName, null)
                 val archiveSigner = signerInfo(packageName, part.absolutePath)
-                if (!UpdateLogic.signatureCompatible(installedSigner, archiveSigner))
+                if (cand.signatureChange) {
+                    val expected = cand.expectedSignerSha256
+                    if (expected == null ||
+                        !UpdateLogic.signerMatchesExpected(expected, archiveSigner))
+                        throw Exception("SIGNATURE_CHANGE")
+                } else if (!UpdateLogic.signatureCompatible(installedSigner, archiveSigner))
                     throw Exception("SIGNATURE")
                 // Commit nella stessa cartella privata: rename atomico
                 // con sostituzione, niente copia+hash dell'APK intero.
@@ -9660,7 +10452,7 @@ class MainActivity : Activity() {
             } catch (e: Exception) {
                 failure = when {
                     updateDownloadCancelled -> "CANCELLED"
-                    e.message in listOf("SIZE", "SHA", "PKG", "SIGNATURE") -> e.message
+                    e.message in listOf("SIZE", "SHA", "PKG", "SIGNATURE", "SIGNATURE_CHANGE") -> e.message
                     else -> t("upd_error")
                 }
             }
@@ -9683,6 +10475,8 @@ class MainActivity : Activity() {
                             .setMessage(t("upd_verify_pkg")).setPositiveButton("OK", null).show()
                         "SIGNATURE" -> dialog().setTitle(t("upd_title"))
                             .setMessage(t("upd_verify_signature")).setPositiveButton("OK", null).show()
+                        "SIGNATURE_CHANGE" -> dialog().setTitle(t("upd_title"))
+                            .setMessage(t("upd_sig_verify_fail")).setPositiveButton("OK", null).show()
                         else -> dialog().setTitle(t("upd_title"))
                             .setMessage(fail)
                             .setPositiveButton(t("upd_retry")) { _, _ -> checkForUpdates(true) }
@@ -9691,6 +10485,25 @@ class MainActivity : Activity() {
                     return@runOnUiThread
                 }
                 if (finalDest == null || !finalDest.exists()) return@runOnUiThread
+                if (cand.signatureChange) {
+                    thread {
+                        val dlDir = Environment.getExternalStoragePublicDirectory(
+                            Environment.DIRECTORY_DOWNLOADS).apply { mkdirs() }
+                        var out = File(dlDir, finalDest.name)
+                        var n = 1
+                        while (out.exists()) { out = File(dlDir, finalDest.name.removeSuffix(".apk") + " (" + n + ").apk"); n++ }
+                        val ok = try { finalDest.copyTo(out); out.length() == finalDest.length() } catch (e: Exception) { false }
+                        if (ok) { notifyMediaAdded(listOf(out.absolutePath)); try { finalDest.delete() } catch (e: Exception) { } }
+                        runOnUiThread {
+                            if (ok) dialog().setTitle(t("upd_title"))
+                                .setMessage(t("upd_sig_saved") + "\n\nDownload/" + out.name)
+                                .setPositiveButton("OK", null).show()
+                            else dialog().setTitle(t("upd_title"))
+                                .setMessage(t("upd_error")).setPositiveButton("OK", null).show()
+                        }
+                    }
+                    return@runOnUiThread
+                }
                 // Niente notifyMediaAdded: l'APK sta in cache privata,
                 // non in Download (vedi TOCTOU sopra).
                 invalidateCache()
@@ -9814,7 +10627,10 @@ class MainActivity : Activity() {
             if (resultCode != RESULT_OK || uri == null) return // annullato: nessun errore
             thread {
                 val bmp = try {
-                    contentResolver.openInputStream(uri)?.use { decodeBitmapScaled(it.readBytes()) }
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        readBytesCapped(input, 32L * 1024 * 1024)
+                            ?.let { decodeBitmapScaled(it) }
+                    }
                 } catch (e: Exception) { null }
                 runOnUiThread { cb?.invoke(bmp) }
             }
@@ -9854,7 +10670,8 @@ class MainActivity : Activity() {
                 thread {
                     val codes = try {
                         contentResolver.openInputStream(uri)?.use { input ->
-                            decodeCodesFromBytes(input.readBytes())
+                            readBytesCapped(input, 32L * 1024 * 1024)
+                                ?.let { decodeCodesFromBytes(it) }
                         } ?: emptyList()
                     } catch (e: Exception) { emptyList() }
                     runOnUiThread {
@@ -9894,8 +10711,19 @@ class MainActivity : Activity() {
     }
     private fun decodeQrFile(f: File) {
         thread {
-            val codes = try { decodeCodesFromBytes(f.readBytes()) } catch (e: Exception) { emptyList() }
-            try { f.delete() } catch (e: Exception) {} // foto temporanea scanner
+            val codes = try {
+                if (f.length() > 32L * 1024 * 1024) emptyList()
+                else f.inputStream().use { input ->
+                    readBytesCapped(input, 32L * 1024 * 1024)
+                        ?.let { decodeCodesFromBytes(it) }
+                } ?: emptyList()
+            } catch (e: Exception) { emptyList() }
+            // Solo la foto temporanea dello scanner si elimina, mai
+            // un'immagine dell'utente aperta dal menu file.
+            try {
+                val qrDir = File(cacheDir, "qr").canonicalPath
+                if (f.canonicalPath.startsWith(qrDir + "/")) f.delete()
+            } catch (e: Exception) { }
             runOnUiThread {
                 if (codes.isNotEmpty()) showQrResult(codes) else toast(t("qr_not_found"), true)
             }
@@ -10104,7 +10932,30 @@ class MainActivity : Activity() {
         } catch (e: Exception) { null }
     }
     private fun showPlugins(file: File? = null) {
-        val plugins = kryloPlugins()
+        // Menu plugin filtrato per tipo file: ufficiali noti solo per
+        // i tipi che gestiscono, sconosciuti/terzi sempre mostrati.
+        val allPlugins = kryloPlugins()
+        val plugins = if (file == null) allPlugins else {
+            val ext = file.extension.lowercase(Locale.ROOT)
+            val imageExts = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic")
+            val textExts = setOf("txt", "log", "md", "json", "xml", "csv", "ini",
+                "sh", "kt", "java", "py", "html", "css", "js", "php")
+            allPlugins.filter { plugin ->
+                when (plugin.pkg) {
+                    "it.spaziolibero.plugin.imageconverter" ->
+                        file.isDirectory || ext in imageExts
+                    "it.spaziolibero.plugin.texteditor" ->
+                        file.isDirectory || ext in textExts
+                    "it.spaziolibero.plugin.audioextractor" ->
+                        file.isDirectory || ext in videoExts ||
+                            ext in setOf("mp3", "wav", "ogg", "flac", "m4a", "aac", "opus")
+                    "it.spaziolibero.plugin.documentscanner" ->
+                        file.isDirectory || ext in imageExts || ext == "pdf"
+                    // batchrename/folderbackup e sconosciuti: sempre
+                    else -> true
+                }
+            }
+        }
         if (plugins.isEmpty()) {
             dialog().setTitle(t("plugin_search")).setMessage(t("plugin_none_msg"))
                 .setPositiveButton("OK", null).show()
@@ -10120,7 +10971,7 @@ class MainActivity : Activity() {
 // Catalogo ufficiale: Convertitore (Step 1) + Editor testo (Step 2)
     // + Rinomina in massa (Step 3) + Estrattore audio (Step 4)
     // + Backup cartelle (Step 5) + Scanner documenti (Step 6).
-    // Release GitHub plugins-v1.1.0 separata dalle beta Krylo: nelle
+    // Release GitHub plugins-v1.2.0 separata dalle beta Krylo: nelle
     // note NON c'e' la riga "versionCode:" che legge l'update checker,
     // quindi non viene mai proposta come aggiornamento dell'app.
     private data class OfficialPlugin(val nameKey: String, val subKey: String,
@@ -10130,39 +10981,39 @@ class MainActivity : Activity() {
         OfficialPlugin("plugin_official_image", "plugin_official_image_sub",
             "it.spaziolibero.plugin.imageconverter",
             "it.spaziolibero.plugin.imageconverter.MainActivity",
-            "Krylo-Image-Converter-1.0.7.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.1.0/Krylo-Image-Converter-1.0.7.apk",
-            "b081ea0715dd8303264441e2ea6dabf2aa4ec4d1fd1f4e85ce3e8d8dcdbfc618", "1.0.7", 8),
+            "Krylo-Image-Converter-1.0.8.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.2.0/Krylo-Image-Converter-1.0.8.apk",
+            "9be52adcfa3bcfdc7f9961f2d2aa1a3f0a8b7d68643e2db0b04d9c3207d4f3f7", "1.0.8", 9),
         OfficialPlugin("plugin_official_text", "plugin_official_text_sub",
             "it.spaziolibero.plugin.texteditor",
             "it.spaziolibero.plugin.texteditor.MainActivity",
-            "Krylo-Text-Editor-1.0.6.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.1.0/Krylo-Text-Editor-1.0.6.apk",
-            "c3110b74387afc4b390e1606a0f7c472d74a8917ac2510fb4d93608e90a8e08a", "1.0.6", 7),
+            "Krylo-Text-Editor-1.0.7.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.2.0/Krylo-Text-Editor-1.0.7.apk",
+            "d5a44bb0d5050eace63c806e68577857a34c783b0dfcb9ab17d822d1e90678d0", "1.0.7", 8),
         OfficialPlugin("plugin_official_rename", "plugin_official_rename_sub",
             "it.spaziolibero.plugin.batchrename",
             "it.spaziolibero.plugin.batchrename.MainActivity",
-            "Krylo-Batch-Rename-1.0.7.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.1.0/Krylo-Batch-Rename-1.0.7.apk",
-            "3046b40e97aa24a7d22b713c099857b8163a32608f4c6bc0692cf1ba44b3e591", "1.0.7", 8),
+            "Krylo-Batch-Rename-1.0.8.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.2.0/Krylo-Batch-Rename-1.0.8.apk",
+            "3f143b2390b30a4f60bc5e33340550c125c9e98e2711cbdd4295d736f5912ea2", "1.0.8", 9),
         OfficialPlugin("plugin_official_audio", "plugin_official_audio_sub",
             "it.spaziolibero.plugin.audioextractor",
             "it.spaziolibero.plugin.audioextractor.MainActivity",
-            "Krylo-Audio-Extractor-1.0.6.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.1.0/Krylo-Audio-Extractor-1.0.6.apk",
-            "9216ca63655ede80dd8e7a3344b7c38278c17360956302929eeff12a28b72d5d", "1.0.6", 7),
+            "Krylo-Audio-Extractor-1.0.7.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.2.0/Krylo-Audio-Extractor-1.0.7.apk",
+            "9b2e60c3c125564d6549c1d8b4e31099897d3ef5e6bd41aceeb92c06b974fd00", "1.0.7", 8),
         OfficialPlugin("plugin_official_backup", "plugin_official_backup_sub",
             "it.spaziolibero.plugin.folderbackup",
             "it.spaziolibero.plugin.folderbackup.MainActivity",
-            "Krylo-Folder-Backup-1.0.5.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.1.0/Krylo-Folder-Backup-1.0.5.apk",
-            "3f6950ff64e03ee903679394dec9f653494b21305f25143a01f9c09b30c81696", "1.0.5", 6),
+            "Krylo-Folder-Backup-1.0.6.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.2.0/Krylo-Folder-Backup-1.0.6.apk",
+            "52450bc96df4eee0001c18624dd6509ac8ffb1631f125965dbd93efdeee82460", "1.0.6", 7),
         OfficialPlugin("plugin_official_scanner", "plugin_official_scanner_sub",
             "it.spaziolibero.plugin.documentscanner",
             "it.spaziolibero.plugin.documentscanner.MainActivity",
-            "Krylo-Document-Scanner-1.0.3.apk",
-            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.1.0/Krylo-Document-Scanner-1.0.3.apk",
-            "35f88ccc1c18f9ec8f8cc26ab11259f9262b60f52a71eea3665332908fde75d2", "1.0.3", 4)
+            "Krylo-Document-Scanner-1.0.4.apk",
+            "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.2.0/Krylo-Document-Scanner-1.0.4.apk",
+            "16f6da1d4cbd9517545b76011f6bf1dacd6f20891779197fa8fd1945c7bb0e4c", "1.0.4", 5)
     )
     private fun showPluginCatalog() {
         val states = officialPlugins.associate { it.pkg to officialPluginState(it) }
@@ -10237,12 +11088,15 @@ class MainActivity : Activity() {
                     ok && f != null && f.exists() -> {
                         // Scelta installatore all'utente, mai forzata.
                         try {
+                            val uri = FileShareProvider.uriFor("$packageName.fileprovider", f)
                             val view = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(FileShareProvider.uriFor("$packageName.fileprovider", f),
+                                setDataAndType(uri,
                                     "application/vnd.android.package-archive")
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                grantClip(this, listOf(uri), f.name)
                             }
-                            startActivity(view)
+                            val chooser = Intent.createChooser(view, t("install_with"))
+                            grantClip(chooser, listOf(uri), f.name)
+                            startActivity(chooser)
                         } catch (e: Exception) { toast(t("plugin_download_fail")) }
                     }
                     f != null && !f.exists() -> toast(t("plugin_verify_fail"))
@@ -10269,7 +11123,11 @@ class MainActivity : Activity() {
                 setClassName(plugin.pkg, plugin.activity)
                 addCategory(Intent.CATEGORY_DEFAULT)
                 putExtra("krylo_version", installedVersionName())
-                putExtra("krylo_current_dir", currentDir.absolutePath)
+                // Path assoluti solo a plugin ufficiali verificati:
+                // gli altri ricevono solo l'URI con grant.
+                val officialNow = plugin.official && isOfficialPluginPackage(plugin.pkg)
+                if (officialNow)
+                    putExtra("krylo_current_dir", currentDir.absolutePath)
                 // Tema scelto in Krylo: il plugin lo applica e lo
                 // ricorda anche per l'avvio autonomo dal launcher.
                 putExtra("krylo_theme_mode", themeMode)
@@ -10283,7 +11141,7 @@ class MainActivity : Activity() {
                 putExtra("krylo_font_scale", fontScale())
                 if (file != null) {
                     val uri = FileShareProvider.uriFor("$packageName.fileprovider", file)
-                    putExtra("krylo_file_path", file.absolutePath)
+                    if (officialNow) putExtra("krylo_file_path", file.absolutePath)
                     putExtra(Intent.EXTRA_STREAM, uri)
                     setDataAndType(uri, mimeOf(file))
                     clipData = android.content.ClipData.newUri(contentResolver, file.name, uri)

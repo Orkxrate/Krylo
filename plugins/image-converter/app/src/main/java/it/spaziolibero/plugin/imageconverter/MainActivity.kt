@@ -122,6 +122,7 @@ private fun label(text: String, size: Float = 15f, color: Int? = null, bold: Boo
             adjustViewBounds = true; maxHeight = ui.dp(320)
             scaleType = ImageView.ScaleType.FIT_CENTER
             background = ui.rounded(ui.accentSoft, 16)
+            contentDescription = s("Anteprima immagine", "Image preview")
             setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8))
         }
         source.addView(preview, ui.lp().apply { bottomMargin = ui.dp(8) })
@@ -158,6 +159,7 @@ private fun label(text: String, size: Float = 15f, color: Int? = null, bold: Boo
         options.addView(qualityLabel)
         options.addView(SeekBar(this).apply {
             max = 90; progress = quality - 10; ui.styleSeek(this)
+            contentDescription = s("Qualità JPEG/WebP", "JPEG/WebP quality")
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
                     quality = p + 10; refreshLabels()

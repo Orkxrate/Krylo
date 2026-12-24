@@ -18,7 +18,7 @@ Official Krylo Manager plugin (Step 2): advanced text and code editor.
 
 Package: `it.spaziolibero.plugin.texteditor` · Version 1.0.7
 Source: `app/src/main/java/it/spaziolibero/plugin/texteditor/MainActivity.kt`
-APK: `Krylo-Text-Editor-1.0.6.apk`
-SHA-256: `0ac634b61adcf45695fabbe969bd34de5b49ab774fd1bd1479f24d72a5cde031`
+APK: `Krylo-Text-Editor-1.0.7.apk`
+SHA-256: to be recomputed after building this version (not built yet; do not publish the previous hash for the new APK)
 
 Support: app.krylo@gmail.com

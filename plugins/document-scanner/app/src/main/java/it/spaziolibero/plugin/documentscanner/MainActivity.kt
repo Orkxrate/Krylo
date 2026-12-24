@@ -166,6 +166,7 @@ class MainActivity : Activity() {
         progressBar = ProgressBar(this, null,
             android.R.attr.progressBarStyleHorizontal).apply {
             visibility = View.GONE; isIndeterminate = ui.animationsEnabled
+            contentDescription = s("Progresso", "Progress")
             if (!ui.animationsEnabled) { max = 100; progress = 50 }
         }
         ui.styleSeekProgress(progressBar)

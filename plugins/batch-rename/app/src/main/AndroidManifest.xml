@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest package="it.spaziolibero.plugin.batchrename"
-    xmlns:android="http://schemas.android.com/apk/res/android">
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:versionCode="9"
+    android:versionName="1.0.8">
     <!-- Nessun permesso, nessun internet: cartella scelta col selettore
          di sistema (SAF), rinomina solo dopo anteprima e conferma. -->
     <queries>
@@ -27,6 +29,22 @@
             <intent-filter android:label="Krylo Batch Rename">
                 <action android:name="it.spaziolibero.app.action.PLUGIN" />
                 <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <!-- Apri con/Condividi: solo cartelle (directory), non
+                 */* (comparirebbe per ogni file). Un singolo file
+                 condiviso non concede la sua cartella: in quel caso
+                 il plugin chiede di confermarla nel selettore,
+                 aperto gia' sulla cartella giusta se ricavabile. -->
+            <intent-filter android:label="Krylo Batch Rename">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="vnd.android.document/directory" />
+            </intent-filter>
+            <intent-filter android:label="Krylo Batch Rename">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="vnd.android.document/directory" />
             </intent-filter>
             <meta-data
                 android:name="krylo_plugin_description"

@@ -42,11 +42,53 @@ object UpdateLogic {
     )
     enum class Channel { BETA, STABLE }
 
+    /**
+     * Allowlist host per TUTTE le richieste dell'update checker
+     * (API, feed, pagina asset, download APK e ogni redirect):
+     * solo https verso github.com, api.github.com (endpoint Releases
+     * API, senza il quale il controllo non funziona) e
+     * *.githubusercontent.com (redirect di download GitHub, es.
+     * objects./release-assets.githubusercontent.com).
+     * Qualsiasi altro host, schema, userinfo o porta non standard:
+     * rifiutato. MainActivity.httpsGet deve applicarla all'URL
+     * iniziale e a ogni Location di redirect prima di seguirlo.
+     */
+    fun isAllowedUpdateUrl(url: String): Boolean {
+        val uri = try {
+            java.net.URI(url.trim())
+        } catch (_: Exception) {
+            return false
+        }
+        if (!"https".equals(uri.scheme, ignoreCase = true)) return false
+        if (uri.userInfo != null) return false
+        if (uri.port != -1 && uri.port != 443) return false
+        val host = uri.host?.lowercase() ?: return false
+        if (host.endsWith(".")) return false
+        return host == "github.com" || host == "api.github.com" ||
+            (host.endsWith(".githubusercontent.com") &&
+                host.length > ".githubusercontent.com".length)
+    }
+
     data class Candidate(
         val release: Release, val asset: Asset,
         val remoteCode: Int?, val expectedSha256: String?,
-        val fallbackTag: Boolean
+        val fallbackTag: Boolean,
+        // Cambio firma dichiarato nelle note (solo beta 1.9.17):
+        // l'APK NON si installa sopra la vecchia beta. Il checker
+        // deve avvisare PRIMA e salvare l'APK in Download, cosi'
+        // l'utente disinstalla la vecchia e installa la nuova.
+        val signatureChange: Boolean = false,
+        val expectedSignerSha256: String? = null
     )
+
+    private val sigChangeRegex =
+        Regex("(?i)krylo-signature-change\\s*[:=]\\s*(true|yes)\\b")
+    private val newSignerRegex =
+        Regex("(?i)new-signing-certificate\\s*[:=]\\s*`?([0-9a-f]{64})\\b")
+    fun extractSignatureChange(body: String): Boolean =
+        sigChangeRegex.containsMatchIn(body)
+    fun extractExpectedSigner(body: String): String? =
+        newSignerRegex.find(body)?.groupValues?.get(1)?.lowercase()
 
     // ---------- Parsing GitHub Releases API ----------
     fun parseReleases(json: String): List<Release> {
@@ -131,7 +173,9 @@ object UpdateLogic {
         if (releaseChannel(release) != channel) return null
         val apks = release.assets.filter {
             val name = it.name.lowercase()
-            name.endsWith(".apk") && it.url.startsWith("https://") &&
+            // Solo URL in allowlist GitHub: un asset che punta altrove
+            // (API compromessa/manomessa) non viene mai scelto.
+            name.endsWith(".apk") && isAllowedUpdateUrl(it.url) &&
                 !name.contains("plugin") &&
                 // Asset dell'altro canale mai scelto, anche se è il più grande.
                 if (channel == Channel.BETA) name.contains("beta")
@@ -375,7 +419,9 @@ object UpdateLogic {
                 fallback = true
             }
             candidates.add(Candidate(rel, asset, remoteCode,
-                extractSha256(rel.body, asset, rel.assets), fallback))
+                extractSha256(rel.body, asset, rel.assets), fallback,
+                extractSignatureChange(rel.body),
+                extractExpectedSigner(rel.body)))
         }
         return candidates.sortedWith(
             compareByDescending<Candidate> { if (it.remoteCode != null) 1 else 0 }

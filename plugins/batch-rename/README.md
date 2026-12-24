@@ -14,9 +14,9 @@ Official Krylo Manager plugin (Step 3): batch rename files in a folder.
 
 - Coherent Krylo Manager Monet UI (header, rounded cards, pills), following the theme, language, background and animation setting chosen in Krylo Manager, including already-open plugin screens, non-immersive window with correct system insets (header never overlaps the status bar).
 
-Package: `it.spaziolibero.plugin.batchrename` · Version 1.0.7
+Package: `it.spaziolibero.plugin.batchrename` · Version 1.0.8
 Source: `app/src/main/java/it/spaziolibero/plugin/batchrename/MainActivity.kt`
-APK: `Krylo-Batch-Rename-1.0.7.apk`
-SHA-256: `0342d0fd8b6baa3cff849977bd07b082e80a83997f19872c9192ca989da1e804`
+APK: `Krylo-Batch-Rename-1.0.8.apk`
+SHA-256: to be recomputed after building this version (not built yet; do not publish the previous hash for the new APK)
 
 Support: app.krylo@gmail.com

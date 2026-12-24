@@ -20,9 +20,9 @@ Official Krylo Manager plugin (Step 6): document scanner.
   including already-open plugin screens, non-immersive window with correct system
   insets (header never overlaps the status bar).
 
-Package: `it.spaziolibero.plugin.documentscanner` · Version 1.0.3
+Package: `it.spaziolibero.plugin.documentscanner` · Version 1.0.4
 Source: `app/src/main/java/it/spaziolibero/plugin/documentscanner/MainActivity.kt`
-APK: `Krylo-Document-Scanner-1.0.3.apk`
-SHA-256: `9dc4bca710930caed35874dd9d2267f284e3871d643f1aba811605f8ec926a0b`
+APK: `Krylo-Document-Scanner-1.0.4.apk`
+SHA-256: to be recomputed after building this version (not built yet; do not publish the previous hash for the new APK)
 
 Support: app.krylo@gmail.com

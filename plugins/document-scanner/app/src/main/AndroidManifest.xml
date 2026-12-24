@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest package="it.spaziolibero.plugin.documentscanner"
-    xmlns:android="http://schemas.android.com/apk/res/android">
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:versionCode="5"
+    android:versionName="1.0.4">
     <queries>
         <provider android:authorities="it.spaziolibero.app.pluginsettings" />
         <package android:name="it.spaziolibero.app" />
@@ -27,7 +29,7 @@
             <intent-filter android:label="Krylo Document Scanner">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
                 <data android:mimeType="image/*" />
             </intent-filter>
             <intent-filter android:label="Krylo Document Scanner">

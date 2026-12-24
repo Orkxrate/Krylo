@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest package="it.spaziolibero.plugin.imageconverter"
-    xmlns:android="http://schemas.android.com/apk/res/android">
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:versionCode="9"
+    android:versionName="1.0.8">
     <!-- Nessun permesso: immagine dal selettore/Krylo, salvataggio in
          Download tramite MediaStore. -->
     <queries>
@@ -33,7 +35,6 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" />
-                <data android:scheme="file" />
                 <data android:mimeType="image/*" />
             </intent-filter>
             <intent-filter android:label="Krylo Image Converter">

@@ -132,4 +132,74 @@ object IncomingUriPaths {
 
     private fun isVolumeId(volume: String): Boolean =
         volume.matches(Regex("[A-Za-z0-9._-]+")) && volume != "." && volume != ".."
+
+    /** Estensione nota per un MIME type, null se sconosciuto/non sicuro. */
+    fun extensionForMime(mimeType: String?): String? {
+        val mime = mimeType?.substringBefore(';')?.trim()?.lowercase()
+            ?: return null
+        return when (mime) {
+            "application/vnd.android.package-archive", "application/x-apk" -> "apk"
+            "application/pdf" -> "pdf"
+            "application/zip", "application/x-zip-compressed" -> "zip"
+            "application/x-rar-compressed", "application/vnd.rar" -> "rar"
+            "application/x-7z-compressed" -> "7z"
+            "application/x-tar" -> "tar"
+            "application/gzip", "application/x-gzip" -> "gz"
+            "application/x-xz" -> "xz"
+            "application/json" -> "json"
+            "application/xml", "text/xml" -> "xml"
+            "application/javascript", "text/javascript" -> "js"
+            "application/octet-stream" -> null // generico: non inventare
+            "image/jpeg" -> "jpg"
+            "image/png" -> "png"
+            "image/gif" -> "gif"
+            "image/webp" -> "webp"
+            "image/bmp" -> "bmp"
+            "image/svg+xml" -> "svg"
+            "audio/mpeg" -> "mp3"
+            "audio/ogg" -> "ogg"
+            "audio/wav", "audio/x-wav" -> "wav"
+            "audio/mp4", "audio/x-m4a" -> "m4a"
+            "video/mp4" -> "mp4"
+            "video/webm" -> "webm"
+            "video/x-matroska" -> "mkv"
+            "text/plain" -> "txt"
+            "text/html" -> "html"
+            "text/csv" -> "csv"
+            else -> null
+        }
+    }
+
+    /**
+     * Nome sicuro per un file in ingresso. Se il nome dichiarato
+     * manca o non resta nulla dopo la pulizia (separatori, controlli,
+     * solo punti), il fallback e' il nome NEUTRO "file" con
+     * l'estensione ricavata dal MIME type ("file.pdf"), mai un nome
+     * che presume il contenuto ("app.apk", "archivio.zip"). Un nome
+     * presente viene ripulito ma non rinominato: niente estensione
+     * aggiunta a un nome gia' dato.
+     */
+    fun neutralIncomingName(displayName: String?, mimeType: String?): String {
+        val base = (displayName ?: "").replace('\\', '/')
+            .substringAfterLast('/').trim()
+        // Solo estensione (".pdf"): nome mancante, tieni l'estensione.
+        val onlyExt = Regex("^\\.([A-Za-z0-9]{1,10})$").matchEntire(base)
+            ?.groupValues?.get(1)?.lowercase()
+        if (onlyExt != null) return "file.$onlyExt"
+        var name = base.replace(Regex("[\\u0000-\\u001f\\u007f]"), "")
+            .trim('.', ' ')
+        if (name.isEmpty() || name == "." || name == "..") {
+            val ext = onlyExt ?: extensionForMime(mimeType)
+            return if (ext != null) "file.$ext" else "file"
+        }
+        if (name.length > 180) {
+            val ext = name.substringAfterLast('.', "")
+            name = if (ext.isNotEmpty() && ext.length <= 10) {
+                name.take(180 - ext.length - 1) + "." + ext
+            } else {
+                name.take(180)
+            }
+        }
+        return name
+    }
 }

@@ -21,7 +21,7 @@ Official Krylo Manager plugin (Step 4): extract audio from video.
 
 Package: `it.spaziolibero.plugin.audioextractor` · Version 1.0.7
 Source: `app/src/main/java/it/spaziolibero/plugin/audioextractor/MainActivity.kt`
-APK: `Krylo-Audio-Extractor-1.0.6.apk`
-SHA-256: `d06a0839650f2c373af93ce22b860526394951121aabf42dbaee54c885666bd1`
+APK: `Krylo-Audio-Extractor-1.0.7.apk`
+SHA-256: to be recomputed after building this version (not built yet; do not publish the previous hash for the new APK)
 
 Support: app.krylo@gmail.com

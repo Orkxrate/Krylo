@@ -3,8 +3,10 @@ package it.spaziolibero.plugin.batchrename
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
@@ -36,6 +38,7 @@ class MainActivity : Activity() {
     private var entries: List<Entry> = emptyList()
     private var plans: List<Plan> = emptyList()
     private var kryloDir: String? = null
+    private var pendingInitialUri: Uri? = null
 
     private lateinit var statusView: TextView
     private lateinit var previewView: TextView
@@ -84,14 +87,71 @@ class MainActivity : Activity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        // Cartella corretta: senza '/' nel percorso il genitore non
+        // e' il nome file stesso (substringBeforeLast lo restituiva).
+        val filePath = intent?.getStringExtra("krylo_file_path")
         kryloDir = intent?.getStringExtra("krylo_current_dir")
-            ?: intent?.getStringExtra("krylo_file_path")?.substringBeforeLast('/')
+            ?: filePath?.takeIf { it.contains('/') }
+                ?.substringBeforeLast('/')?.ifEmpty { "/" }
+        // Apri con (VIEW: intent.data) / Condividi (SEND:
+        // EXTRA_STREAM) su una cartella o un file.
+        @Suppress("DEPRECATION")
+        val shared = intent?.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+        val incoming = intent?.data ?: shared
+        if (incoming != null && handleIncomingUri(incoming)) return
         if (!kryloDir.isNullOrEmpty()) {
             statusView.text = s(
                 "Cartella da Krylo: $kryloDir\nTocca «Scegli cartella» e confermala nel selettore di sistema: senza quel permesso il plugin non puo' rinominare (nessun permesso storage).",
                 "Folder from Krylo: $kryloDir\nTap “Choose folder” and confirm it in the system picker: without that grant the plugin cannot rename (no storage permission).")
         }
     }
+
+    /** True se l'URI in arrivo e' stato gestito. Tree URI (cartella
+     *  condivisa/aperta): usata subito. Document URI (singolo
+     *  file): il grant copre solo quel file, non i fratelli, quindi
+     *  niente rinomina diretta: ricaviamo la cartella genitore dal
+     *  document id (es. primary:Download/file.txt) e apriamo il
+     *  selettore gia' li' per la conferma/grant di scrittura. */
+    private fun handleIncomingUri(uri: Uri): Boolean {
+        if (DocumentsContract.isTreeUri(uri)) {
+            try {
+                contentResolver.takePersistableUriPermission(uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            } catch (e: Exception) { }
+            treeUri = uri
+            loadEntries()
+            return true
+        }
+        if (!DocumentsContract.isDocumentUri(this, uri)) return false
+        val docId = try { DocumentsContract.getDocumentId(uri) }
+            catch (e: Exception) { null } ?: return false
+        val parentId = docId.substringBeforeLast('/', "")
+        val folderName = parentId.substringAfterLast('/')
+            .substringAfterLast(':')
+        if (parentId.isNotEmpty() && folderName.isNotEmpty()) {
+            pendingInitialUri = uri.authority?.let { authority ->
+                try {
+                    DocumentsContract.buildTreeDocumentUri(authority, parentId)
+                } catch (e: Exception) { null }
+            }
+            statusView.text = s(
+                "Cartella da Krylo: $folderName\nTocca «Scegli cartella» e confermala nel selettore di sistema: senza quel permesso il plugin non puo' rinominare (nessun permesso storage).",
+                "Folder from Krylo: $folderName\nTap “Choose folder” and confirm it in the system picker: without that grant the plugin cannot rename (no storage permission).")
+        } else {
+            val name = queryName(uri)
+            statusView.text = s(
+                "File ricevuto${if (name.isNullOrEmpty()) "" else ": $name"}. Tocca «Scegli cartella» e scegli la cartella che lo contiene: senza quel permesso il plugin non puo' rinominare (nessun permesso storage).",
+                "File received${if (name.isNullOrEmpty()) "" else ": $name"}. Tap “Choose folder” and pick the folder containing it: without that grant the plugin cannot rename (no storage permission).")
+        }
+        return true
+    }
+
+    private fun queryName(uri: Uri): String? = try {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME),
+            null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null }
+    } catch (e: Exception) { null }
 
 private fun label(text: String, size: Float = 15f, color: Int? = null, bold: Boolean = false) =
         ui.label(text, size, color ?: ui.ink, bold)
@@ -158,6 +218,11 @@ private fun label(text: String, size: Float = 15f, color: Int? = null, bold: Boo
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
                     Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
                     Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                // Se sappiamo gia' la cartella giusta (file aperto/
+                // condiviso), il selettore parte da li'.
+                if (Build.VERSION.SDK_INT >= 26) pendingInitialUri?.let {
+                    putExtra(DocumentsContract.EXTRA_INITIAL_URI, it)
+                }
             }
             @Suppress("DEPRECATION") startActivityForResult(intent, 3001)
         } catch (e: Exception) {

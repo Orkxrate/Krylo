@@ -104,14 +104,25 @@ class MainActivity : Activity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        // Cartella corretta: senza '/' nel percorso il genitore non
+        // e' il nome file stesso (substringBeforeLast lo restituiva).
+        val filePath = intent?.getStringExtra("krylo_file_path")
         val dir = intent?.getStringExtra("krylo_current_dir")
-            ?: intent?.getStringExtra("krylo_file_path")?.substringBeforeLast('/')
-        val stream: Uri? = if (Build.VERSION.SDK_INT >= 33)
+            ?: filePath?.takeIf { it.contains('/') }
+                ?.substringBeforeLast('/')?.ifEmpty { "/" }
+        val shared: Uri? = if (Build.VERSION.SDK_INT >= 33)
             intent?.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
         else @Suppress("DEPRECATION") intent?.getParcelableExtra(Intent.EXTRA_STREAM)
+        // VIEW (Apri con) porta lo ZIP in intent.data, SEND
+        // (Condividi) in EXTRA_STREAM: prima data veniva ignorato
+        // e il plugin si apriva senza ZIP da ripristinare.
+        val stream = shared ?: intent?.data
         val name = stream?.let { queryName(it) }
-            ?: intent?.getStringExtra("krylo_file_path")?.substringAfterLast('/')
-        if (stream != null && name?.lowercase(Locale.ROOT)?.endsWith(".zip") == true) {
+            ?: filePath?.substringAfterLast('/')
+            ?: stream?.lastPathSegment?.substringAfterLast('/')
+        val isZip = name?.lowercase(Locale.ROOT)?.endsWith(".zip") == true ||
+            intent?.type?.contains("zip", ignoreCase = true) == true
+        if (stream != null && isZip && !name.isNullOrEmpty()) {
             restoreZip = stream
             restoreZipName = name
             restoreStatus.text = s(
@@ -184,6 +195,7 @@ class MainActivity : Activity() {
             progressTintList = android.content.res.ColorStateList.valueOf(ui.accent)
             progressBackgroundTintList = android.content.res.ColorStateList.valueOf(ui.line)
             visibility = View.GONE
+            contentDescription = s("Progresso", "Progress")
         }
         cancelBtn = ui.btn(s("Annulla", "Cancel")) { cancelled = true }
         cancelBtn.visibility = View.GONE

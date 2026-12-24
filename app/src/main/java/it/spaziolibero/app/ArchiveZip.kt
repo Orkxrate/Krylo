@@ -62,10 +62,32 @@ object ArchiveZip {
         val flags: Int,
         val localOffset: Long,
         /** CRC-32 dalla central directory; -1 se sconosciuto (voci costruite a mano). */
-        val crc: Long = -1L
+        val crc: Long = -1L,
+        /**
+         * true se la voce e' un symlink Unix (attributi esterni, host=3,
+         * tipo file 0o120000). In estrazione un symlink NON viene mai
+         * creato ne' seguito: la voce va saltata e segnalata, perche'
+         * un link verso fuori dalla destinazione aggirerebbe
+         * l'anti-traversal per le voci successive.
+         */
+        val isSymlink: Boolean = false,
+        /** true per tipi Unix non regolari (fifo/device/socket). */
+        val isSpecialFile: Boolean = false
     )
 
     data class VerifyResult(val entries: Int, val bytes: Long)
+
+    data class ExtractResult(
+        val files: Int,
+        val dirs: Int,
+        val bytes: Long,
+        /**
+         * Voci NON estratte ma senza abortire il resto: duplicati,
+         * symlink/speciali, percorsi non sicuri, conflitti file/cartella.
+         * Formato "nome (motivo)", da mostrare all'utente.
+         */
+        val skipped: List<String>
+    )
 
     // Tetti anti-crafted. Generosi per un file manager su telefono,
     // ma impediscono allocazioni/conteggi assurdi da header falsi.
@@ -208,7 +230,17 @@ object ArchiveZip {
                 if (method == 0 && !encrypted && size != comp) throw invalid("stored_size_mismatch")
                 totalSize += size
                 if (totalSize < 0 || totalSize > MAX_TOTAL_SIZE) throw invalid("total_size")
-                entries.add(Entry(name, name.endsWith("/"), size, comp, method, flags, localOff, crc))
+                // Tipo Unix dagli attributi esterni (solo host=3): il
+                // mode sta nei 16 bit alti. 0o120000=symlink, 0o100000=
+                // file regolare, 0o040000=cartella, altro=speciale.
+                val host = (u16(head, 4) shr 8) and 0xFF
+                val unixMode = if (host == 3) (u32(head, 38) shr 16).toInt() else 0
+                val fileType = unixMode and 0xF000 // 0o170000
+                val isSymlink = fileType == 0xA000 // 0o120000
+                val isSpecial = unixMode != 0 && fileType != 0 &&
+                    fileType != 0x8000 && fileType != 0x4000 && !isSymlink
+                entries.add(Entry(name, name.endsWith("/"), size, comp, method, flags, localOff, crc,
+                    isSymlink = isSymlink, isSpecialFile = isSpecial))
                 pos += recordLen
             }
             if (pos != cdSize) throw invalid("cd_trailing_bytes")
@@ -381,6 +413,110 @@ object ArchiveZip {
     }
 
     /**
+     * Estrazione completa in [destDir] (pensata per una cartella
+     * staging vuota, poi committata dal chiamante).
+     *
+     * Duplicati, symlink, tipi speciali, percorsi fuori destinazione e
+     * conflitti file/cartella sono rifiutati PER VOCE e riportati in
+     * [ExtractResult.skipped]: non abortiscono l'estrazione delle altre
+     * voci e non vengono mai creati symlink. Restano invece fatali
+     * (IOException) i problemi di integrita'/budget: CRC o dimensione
+     * sbagliati, voce oltre budget, troppe voci, archivio illeggibile.
+     * In caso di errore fatale puo' restare un parziale in [destDir]:
+     * il chiamante rimuove lo staging.
+     */
+    fun extract(
+        file: File,
+        destDir: File,
+        charset: Charset,
+        maxEntries: Int = MAX_EXTRACT_ENTRIES,
+        maxTotalBytes: Long = Long.MAX_VALUE
+    ): ExtractResult {
+        if (maxEntries < 0 || maxTotalBytes < 0) throw IOException("zip_budget_invalid")
+        if (!destDir.exists()) destDir.mkdirs()
+        if (!destDir.isDirectory) throw IOException("zip_dest_not_dir")
+        val destCanon = destDir.canonicalFile
+        val entries = list(file, charset)
+        if (entries.size > maxEntries) throw TooManyEntries(maxEntries.toLong())
+        var files = 0
+        var dirs = 0
+        var bytes = 0L
+        val skipped = mutableListOf<String>()
+        // Percorsi gia' visti (case-insensitive: lo storage Android lo e'
+        // in pratica): la seconda occorrenza e' un duplicato, non un
+        // overwrite ne' un errore fatale.
+        val seen = HashSet<String>()
+        for (entry in entries) {
+            val normalized = entry.name.replace('\\', '/')
+                .split('/').filter { it.isNotEmpty() && it != "." }
+                .joinToString("/")
+            if (entry.isSymlink || entry.isSpecialFile) {
+                skipped.add("${entry.name} (symlink/tipo speciale)")
+                continue
+            }
+            val out = safeEntryFile(destDir, entry.name)
+            if (out == null || normalized.isEmpty()) {
+                skipped.add("${entry.name} (percorso non sicuro)")
+                continue
+            }
+            if (!seen.add(normalized.lowercase())) {
+                skipped.add("${entry.name} (duplicato)")
+                continue
+            }
+            if (entry.isDirectory || normalized.endsWith("/")) {
+                if (SafeFileOps.existsNoFollow(out) && !out.isDirectory) {
+                    skipped.add("${entry.name} (conflitto con file)")
+                    continue
+                }
+                out.mkdirs()
+                if (out.isDirectory) dirs++
+                else skipped.add("${entry.name} (cartella non creata)")
+                continue
+            }
+            if (entry.size > maxTotalBytes - bytes) throw EntryTooBig(entry.name)
+            out.parentFile?.mkdirs()
+            // Genitore canonicale dentro la destinazione: niente fuga
+            // tramite symlink preesistenti nello staging.
+            val parentCanon = (out.parentFile ?: destDir).canonicalFile
+            if (parentCanon.path != destCanon.path &&
+                !parentCanon.path.startsWith(destCanon.path + File.separator)) {
+                skipped.add("${entry.name} (percorso non sicuro)")
+                continue
+            }
+            if (SafeFileOps.existsNoFollow(out)) {
+                // Conflitto con qualcosa gia' presente (o creato da una
+                // voce precedente con altro percorso equivalente).
+                skipped.add("${entry.name} (conflitto)")
+                continue
+            }
+            val channel = java.nio.channels.FileChannel.open(
+                out.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE
+            )
+            try {
+                java.nio.channels.Channels.newOutputStream(channel).use { output ->
+                    // Lettura a EOF = verifica dimensione + CRC.
+                    open(file, entry, maxTotalBytes - bytes).use { input ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            if (n > 0) output.write(buf, 0, n)
+                        }
+                    }
+                    output.flush()
+                    try { channel.force(true) } catch (_: Exception) { }
+                }
+            } catch (e: Exception) {
+                SafeFileOps.deleteTree(out)
+                throw e
+            }
+            bytes += entry.size
+            files++
+        }
+        return ExtractResult(files, dirs, bytes, skipped)
+    }
+
+    /**
      * Conta i byte e il CRC di quanto letto; a EOF confronta con quanto
      * dichiarato in central directory. La chiusura anticipata (lettura
      * parziale voluta dal chiamante) non e' un errore.
@@ -493,10 +629,11 @@ object ArchiveZip {
  * - campi numerici base-256 (GNU) oltre all'ottale, es. size grandi;
  * - verifica checksum header.
  * Errori MAI silenziosi: header/dati troncati, checksum, nomi non
- * sicuri (assoluti/".."), conflitti, limiti voci/byte lanciano
- * IOException con codice (tar_*, archive_conflict:*, extract_too_*).
- * Tipi non supportati (symlink, hardlink, device, sparse...): non
- * creati, ma riportati in [Result.skipped] per il messaggio utente.
+ * sicuri (assoluti/".."), limiti voci/byte lanciano IOException con
+ * codice (tar_*, extract_too_*). Duplicati e conflitti file/cartella
+ * sono rifiutati per voce senza abortire il resto. Tipi non
+ * supportati (symlink, hardlink, device, sparse...): non creati, ma
+ * riportati in [Result.skipped] per il messaggio utente.
  * Estrarre in una cartella staging: in caso di errore puo' restare un
  * file parziale nello staging, da rimuovere dal chiamante.
  */
@@ -588,13 +725,21 @@ object ArchiveTar {
             val isDir = type == '5' || name.endsWith("/")
             when {
                 isDir -> {
+                    // Duplicati/conflitti per voce, senza abortire tutto:
+                    // riportati in skipped come symlink/tipi speciali.
                     if (SafeFileOps.existsNoFollow(out) && !out.isDirectory) {
-                        throw IOException("archive_conflict:$name")
+                        skipped.add("$name (conflitto con file)")
+                        skipExact(input, size, name)
+                    } else {
+                        val alreadyThere = out.isDirectory
+                        out.mkdirs()
+                        if (!out.isDirectory) {
+                            skipped.add("$name (cartella non creata)")
+                        } else if (!alreadyThere) {
+                            dirs++
+                        }
+                        skipExact(input, size, name)
                     }
-                    out.mkdirs()
-                    if (!out.isDirectory) throw IOException("tar_mkdir_failed:$name")
-                    dirs++
-                    skipExact(input, size, name)
                 }
                 type == '0' || type == '\u0000' || type == '7' -> {
                     if (size > maxTotalBytes - bytes) {
@@ -609,7 +754,14 @@ object ArchiveTar {
                         throw IOException("tar_unsafe_path:$name")
                     }
                     if (SafeFileOps.existsNoFollow(out)) {
-                        throw IOException("archive_conflict:$name")
+                        // Duplicato (o conflitto con cartella): salta
+                        // questa voce e i suoi dati, continua con le
+                        // altre invece di abortire l'estrazione.
+                        skipped.add("$name (duplicato/conflitto)")
+                        skipExact(input, size, name)
+                        val padDup = (BLOCK - (size % BLOCK)) % BLOCK
+                        if (padDup > 0) skipExact(input, padDup, name)
+                        continue
                     }
                     val channel = java.nio.channels.FileChannel.open(
                         out.toPath(),

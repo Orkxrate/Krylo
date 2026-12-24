@@ -15,7 +15,9 @@ object ArchiveBrowser {
         val isDirectory: Boolean,
         val size: Long,
         val fileCount: Int,
-        val entryIndex: Int?
+        val entryIndex: Int?,
+        /** Voce symlink/speciale: mai creata in estrazione, solo segnalata. */
+        val isSymlink: Boolean = false
     )
 
     data class Tree(
@@ -85,7 +87,8 @@ object ArchiveBrowser {
                         isDirectory = false,
                         size = entry.size,
                         fileCount = 0,
-                        entryIndex = index
+                        entryIndex = index,
+                        isSymlink = entry.isSymlink || entry.isSpecialFile
                     )
                 )
             }

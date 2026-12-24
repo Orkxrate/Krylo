@@ -215,9 +215,13 @@ class KryloUi(private val a: Activity) {
             false
         }
     }
+    /** Dimensione testo scalata dal font_scale scelto in Krylo
+     *  (provider/extra/preferenze): senza questo fattore i testi
+     *  restavano sempre alla dimensione base. */
+    fun scaledText(size: Float) = size * fontScale
     fun label(text: String, size: Float = 15f, color: Int = ink,
               bold: Boolean = false) = TextView(a).apply {
-        this.text = text; textSize = size; setTextColor(color)
+        this.text = text; textSize = scaledText(size); setTextColor(color)
         ellipsize = android.text.TextUtils.TruncateAt.END
         typeface = Typeface.create("sans-serif-medium",
             if (bold) Typeface.BOLD else Typeface.NORMAL)
@@ -249,15 +253,17 @@ class KryloUi(private val a: Activity) {
         b.alpha = if (b.isEnabled) 1f else 0.45f
     }
     fun btn(text: String, primary: Boolean = false, click: () -> Unit) = Button(a).apply {
-        this.text = text; textSize = 14f; isAllCaps = false
+        this.text = text; textSize = scaledText(14f); isAllCaps = false
+        contentDescription = text
         ellipsize = android.text.TextUtils.TruncateAt.END
-        minWidth = 0; minimumWidth = 0; minHeight = dp(48)
+        minWidth = dp(48); minimumWidth = dp(48); minHeight = dp(48)
         stateListAnimator = null; elevation = 0f
         setPadding(dp(14), dp(10), dp(14), dp(10))
         styleButton(this, primary); press(this)
         setOnClickListener { haptic(this); click() }
     }
     fun stylePill(b: Button, selected: Boolean) {
+        b.isSelected = selected
         b.background = rounded(if (selected) accent else cardBg, 16)
         b.setTextColor(if (selected) onAccent else ink)
         b.typeface = Typeface.create("sans-serif-medium",
@@ -265,30 +271,34 @@ class KryloUi(private val a: Activity) {
         b.alpha = if (b.isEnabled) 1f else 0.45f
     }
     fun pill(text: String, selected: Boolean = false, click: () -> Unit) = Button(a).apply {
-        this.text = text; textSize = 14f; isAllCaps = false; maxLines = 1
+        this.text = text; textSize = scaledText(14f); isAllCaps = false; maxLines = 1
+        contentDescription = text
         ellipsize = android.text.TextUtils.TruncateAt.END
-        minWidth = 0; minimumWidth = 0; minHeight = dp(48)
+        minWidth = dp(48); minimumWidth = dp(48); minHeight = dp(48)
         stateListAnimator = null; elevation = 0f
         setPadding(dp(12), dp(8), dp(12), dp(8))
         stylePill(this, selected); press(this)
         setOnClickListener { haptic(this); click() }
     }
     fun field(hint: String, numeric: Boolean = false) = EditText(a).apply {
-        this.hint = hint; textSize = 15f; isSingleLine = true
+        this.hint = hint; textSize = scaledText(15f); isSingleLine = true
         setTextColor(ink); setHintTextColor(muted)
         ellipsize = android.text.TextUtils.TruncateAt.END
         background = rounded(cream, 14)
-        setPadding(dp(16), dp(12), dp(16), dp(12)); minHeight = dp(48)
+        setPadding(dp(16), dp(12), dp(16), dp(12))
+        minHeight = dp(48); minimumWidth = dp(48)
         if (numeric) inputType = android.text.InputType.TYPE_CLASS_NUMBER
     }
     fun check(text: String) = CheckBox(a).apply {
-        this.text = text; textSize = 15f; setTextColor(ink); minHeight = dp(48)
+        this.text = text; textSize = scaledText(15f); setTextColor(ink)
+        minHeight = dp(48); minimumWidth = dp(48)
         buttonTintList = ColorStateList(
             arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
             intArrayOf(accent, muted))
         press(this); setOnClickListener { haptic(this) }
     }
     fun styleSeek(s: SeekBar) {
+        s.minimumHeight = dp(48)
         val tint = ColorStateList.valueOf(accent)
         s.progressTintList = tint; s.thumbTintList = tint
         s.progressBackgroundTintList = ColorStateList.valueOf(line)
@@ -305,7 +315,8 @@ class KryloUi(private val a: Activity) {
         brand.addView(View(a), lp(0, 1).apply { weight = 1f })
         brand.addView(ImageView(a).apply {
             setImageResource(iconRes); setColorFilter(accent)
-            contentDescription = title
+            contentDescription = null
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             background = rounded(accentSoft, 14)
             setPadding(dp(11), dp(11), dp(11), dp(11))
         }, LinearLayout.LayoutParams(dp(48), dp(48)))
@@ -474,7 +485,8 @@ class KryloUi(private val a: Activity) {
             if (i?.hasExtra("krylo_theme_mode") == true ||
                 i?.hasExtra("krylo_language_mode") == true ||
                 i?.hasExtra("krylo_language") == true ||
-                i?.hasExtra("krylo_animations") == true) {
+                i?.hasExtra("krylo_animations") == true ||
+                i?.hasExtra("krylo_font_scale") == true) {
                 return appearance(
                     i.getStringExtra("krylo_theme_mode"),
                     i.getStringExtra("krylo_bg_color"),
@@ -483,7 +495,9 @@ class KryloUi(private val a: Activity) {
                     animations = if (i.hasExtra("krylo_animations"))
                         i.getBooleanExtra("krylo_animations", true)
                     else p.getBoolean("animations", true),
-                    fontScale = p.getFloat("font_scale", 1f)
+                    fontScale = if (i.hasExtra("krylo_font_scale"))
+                        i.getFloatExtra("krylo_font_scale", 1f)
+                    else p.getFloat("font_scale", 1f)
                 )
             }
             return appearance(

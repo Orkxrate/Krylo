@@ -168,8 +168,14 @@ private fun label(text: String, size: Float = 15f, color: Int? = null, bold: Boo
         tools.addView(row(
             btn(s("Annulla", "Undo")) { undo() },
             btn(s("Ripeti", "Redo")) { redo() },
-            ui.pill("A-") { fontSize = (fontSize - 1f).coerceAtLeast(11f); editor.textSize = fontSize },
-            ui.pill("A+") { fontSize = (fontSize + 1f).coerceAtMost(24f); editor.textSize = fontSize },
+            ui.pill("A-") { fontSize = (fontSize - 1f).coerceAtLeast(11f)
+                editor.textSize = ui.scaledText(fontSize) }
+                .apply { contentDescription =
+                    s("Riduci dimensione testo", "Decrease text size") },
+            ui.pill("A+") { fontSize = (fontSize + 1f).coerceAtMost(24f)
+                editor.textSize = ui.scaledText(fontSize) }
+                .apply { contentDescription =
+                    s("Aumenta dimensione testo", "Increase text size") },
             wrapBtn!!
         ), ui.lp().apply { bottomMargin = ui.dp(8) })
 
@@ -190,7 +196,7 @@ private fun label(text: String, size: Float = 15f, color: Int? = null, bold: Boo
             setHintTextColor(ui.muted)
             hint = s("Scrivi qui…", "Type here…")
             typeface = Typeface.MONOSPACE
-            textSize = fontSize
+            textSize = ui.scaledText(fontSize)
             gravity = Gravity.TOP or Gravity.START
             background = ui.rounded(ui.cardBg, 20)
             lineColor = ui.muted

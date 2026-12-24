@@ -2,76 +2,76 @@
   "catalogVersion": 1,
   "plugins": [
     {
-      "apk": "Krylo-Image-Converter-1.0.7.apk",
+      "apk": "Krylo-Image-Converter-1.0.8.apk",
       "description": "Convert, resize and compress images (JPEG/PNG/WebP). No permissions, no internet; results go to Download. Coherent Krylo Manager Monet UI following the theme, language, background and animation setting chosen in Krylo, non-immersive window with correct system insets. No launcher icon: open it from Krylo Manager (Plugins in the bottom bar when installed, catalog or file menu) or with Open with/Share.",
       "id": "image-converter",
       "name": "Krylo Image Converter",
       "package": "it.spaziolibero.plugin.imageconverter",
-      "sha256": "b081ea0715dd8303264441e2ea6dabf2aa4ec4d1fd1f4e85ce3e8d8dcdbfc618",
-      "size": 841654,
-      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.1.0/Krylo-Image-Converter-1.0.7.apk",
-      "versionCode": 8,
-      "versionName": "1.0.7"
+      "sha256": "9be52adcfa3bcfdc7f9961f2d2aa1a3f0a8b7d68643e2db0b04d9c3207d4f3f7",
+      "size": 1718180,
+      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.2.0/Krylo-Image-Converter-1.0.8.apk",
+      "versionCode": 9,
+      "versionName": "1.0.8"
     },
     {
-      "apk": "Krylo-Text-Editor-1.0.6.apk",
+      "apk": "Krylo-Text-Editor-1.0.7.apk",
       "description": "Advanced text and code editor: find/replace, line numbers, stats, word wrap, undo/redo, light syntax highlighting. No permissions, no internet; save a copy to Download, original never overwritten silently. Coherent Krylo Manager Monet UI following the theme, language, background and animation setting chosen in Krylo, non-immersive window with correct system insets. No launcher icon: open it from Krylo Manager (Plugins in the bottom bar when installed, catalog or file menu) or with Open with/Share.",
       "id": "text-editor",
       "name": "Krylo Text Editor",
       "package": "it.spaziolibero.plugin.texteditor",
-      "sha256": "c3110b74387afc4b390e1606a0f7c472d74a8917ac2510fb4d93608e90a8e08a",
-      "size": 845750,
-      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.1.0/Krylo-Text-Editor-1.0.6.apk",
-      "versionCode": 7,
-      "versionName": "1.0.6"
-    },
-    {
-      "apk": "Krylo-Batch-Rename-1.0.7.apk",
-      "description": "Batch rename files in a folder: find/replace, prefix/suffix, numbering, mandatory preview, collisions skipped. No permissions, no internet; folder chosen with the system picker. Coherent Krylo Manager Monet UI following the theme, language, background and animation setting chosen in Krylo, non-immersive window with correct system insets. No launcher icon: open it from Krylo Manager (Plugins in the bottom bar when installed, catalog or file menu) or with Open with/Share.",
-      "id": "batch-rename",
-      "name": "Krylo Batch Rename",
-      "package": "it.spaziolibero.plugin.batchrename",
-      "sha256": "3046b40e97aa24a7d22b713c099857b8163a32608f4c6bc0692cf1ba44b3e591",
-      "size": 845750,
-      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.1.0/Krylo-Batch-Rename-1.0.7.apk",
+      "sha256": "d5a44bb0d5050eace63c806e68577857a34c783b0dfcb9ab17d822d1e90678d0",
+      "size": 1722277,
+      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.2.0/Krylo-Text-Editor-1.0.7.apk",
       "versionCode": 8,
       "versionName": "1.0.7"
     },
     {
-      "apk": "Krylo-Audio-Extractor-1.0.6.apk",
+      "apk": "Krylo-Batch-Rename-1.0.8.apk",
+      "description": "Batch rename files in a folder: find/replace, prefix/suffix, numbering, mandatory preview, collisions skipped. No permissions, no internet; folder chosen with the system picker. Coherent Krylo Manager Monet UI following the theme, language, background and animation setting chosen in Krylo, non-immersive window with correct system insets. No launcher icon: open it from Krylo Manager (Plugins in the bottom bar when installed, catalog or file menu) or with Open with/Share.",
+      "id": "batch-rename",
+      "name": "Krylo Batch Rename",
+      "package": "it.spaziolibero.plugin.batchrename",
+      "sha256": "3f143b2390b30a4f60bc5e33340550c125c9e98e2711cbdd4295d736f5912ea2",
+      "size": 1722274,
+      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.2.0/Krylo-Batch-Rename-1.0.8.apk",
+      "versionCode": 9,
+      "versionName": "1.0.8"
+    },
+    {
+      "apk": "Krylo-Audio-Extractor-1.0.7.apk",
       "description": "Extract audio from video: original track without re-encoding (AAC/AMR/Opus/Vorbis/FLAC) or AAC .m4a transcode for other codecs. Multiple audio tracks supported. No permissions, no internet; result verified and saved to Download. Coherent Krylo Manager Monet UI following the theme, language, background and animation setting chosen in Krylo, non-immersive window with correct system insets. No launcher icon: open it from Krylo Manager (Plugins in the bottom bar when installed, catalog or file menu) or with Open with/Share.",
       "id": "audio-extractor",
       "name": "Krylo Audio Extractor",
       "package": "it.spaziolibero.plugin.audioextractor",
-      "sha256": "9216ca63655ede80dd8e7a3344b7c38278c17360956302929eeff12a28b72d5d",
-      "size": 845750,
-      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.1.0/Krylo-Audio-Extractor-1.0.6.apk",
-      "versionCode": 7,
-      "versionName": "1.0.6"
+      "sha256": "9b2e60c3c125564d6549c1d8b4e31099897d3ef5e6bd41aceeb92c06b974fd00",
+      "size": 1722277,
+      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.2.0/Krylo-Audio-Extractor-1.0.7.apk",
+      "versionCode": 8,
+      "versionName": "1.0.7"
     },
     {
-      "apk": "Krylo-Folder-Backup-1.0.5.apk",
+      "apk": "Krylo-Folder-Backup-1.0.6.apk",
       "description": "Recursive folder backup to a verified ZIP in Download (fast/balanced/maximum compression, progress and cancel) and safe restore into a chosen folder: existing files are skipped, never overwritten, unsafe paths rejected. No permissions, no internet; folders chosen with the system picker. Coherent Krylo Manager Monet UI following the theme, language, background and animation setting chosen in Krylo, non-immersive window with correct system insets. No launcher icon: open it from Krylo Manager (Plugins in the bottom bar when installed, catalog or file menu) or with Open with/Share.",
       "id": "folder-backup",
       "name": "Krylo Folder Backup",
       "package": "it.spaziolibero.plugin.folderbackup",
-      "sha256": "3f6950ff64e03ee903679394dec9f653494b21305f25143a01f9c09b30c81696",
-      "size": 776118,
-      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.1.0/Krylo-Folder-Backup-1.0.5.apk",
-      "versionCode": 6,
-      "versionName": "1.0.5"
+      "sha256": "52450bc96df4eee0001c18624dd6509ac8ffb1631f125965dbd93efdeee82460",
+      "size": 1652645,
+      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.2.0/Krylo-Folder-Backup-1.0.6.apk",
+      "versionCode": 7,
+      "versionName": "1.0.6"
     },
     {
-      "apk": "Krylo-Document-Scanner-1.0.3.apk",
+      "apk": "Krylo-Document-Scanner-1.0.4.apk",
       "description": "Document scanner: system camera or picked images, multiple pages, rotate, Original/Document/Gray/Black-and-white filters, multi-page PDF or per-page JPG saved to Download. No permissions, no internet, no OCR; originals are never touched. Coherent Krylo Manager Monet UI following the theme, language, background and animation setting chosen in Krylo, non-immersive window with correct system insets. No launcher icon: open it from Krylo Manager (Plugins in the bottom bar when installed, catalog or file menu) or with Open with/Share.",
       "id": "document-scanner",
       "name": "Krylo Document Scanner",
       "package": "it.spaziolibero.plugin.documentscanner",
-      "sha256": "35f88ccc1c18f9ec8f8cc26ab11259f9262b60f52a71eea3665332908fde75d2",
-      "size": 763830,
-      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.1.0/Krylo-Document-Scanner-1.0.3.apk",
-      "versionCode": 4,
-      "versionName": "1.0.3"
+      "sha256": "16f6da1d4cbd9517545b76011f6bf1dacd6f20891779197fa8fd1945c7bb0e4c",
+      "size": 1640357,
+      "url": "https://github.com/Orkxrate/Krylo/releases/download/plugins-v1.2.0/Krylo-Document-Scanner-1.0.4.apk",
+      "versionCode": 5,
+      "versionName": "1.0.4"
     }
   ]
 }

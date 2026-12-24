@@ -29,8 +29,40 @@ object SafeFileOps {
         val committed: Boolean,
         val dest: File? = null,
         val sourceRemoved: Boolean = false,
-        val alreadyThere: Boolean = false
+        val alreadyThere: Boolean = false,
+        /**
+         * true se il rename diretto non era possibile perche' sorgente e
+         * destinazione stanno su filesystem/volumi diversi e l'operazione
+         * e' riuscita copiando (verifica completa) invece di rinominare.
+         * Esito distinto dal rename: inode/permissions/hardlink non sono
+         * preservati, il chiamante puo' segnalarlo.
+         */
+        val crossVolumeCopy: Boolean = false,
+        /**
+         * Codice di rifiuto esplicito quando committed=false per una
+         * regola di sicurezza (vedi costanti REFUSAL_*), null per gli
+         * altri fallimenti (I/O, permessi). Un rifiuto NON va ritentato
+         * con un percorso privilegiato: e' la destinazione a essere
+         * vietata, non un problema di permessi.
+         */
+        val refusal: String? = null
     )
+
+    /** Esito dettagliato di moveToUnique/moveReplacing. */
+    data class MoveResult(
+        val dest: File? = null,
+        val crossVolumeCopy: Boolean = false,
+        val refusal: String? = null
+    ) {
+        val committed: Boolean get() = dest != null
+    }
+
+    // Codici di rifiuto P0 (destinazione vietata, mai ritentare da root).
+    const val REFUSAL_DEST_IS_SOURCE = "dest_is_source"
+    const val REFUSAL_DEST_IS_ANCESTOR = "dest_is_ancestor_of_source"
+    const val REFUSAL_DEST_INSIDE_SOURCE = "dest_inside_source"
+    const val REFUSAL_DEST_DIR_INSIDE_SOURCE = "dest_dir_inside_source"
+    const val REFUSAL_INVALID_DEST_NAME = "invalid_dest_name"
 
     fun canonical(file: File): File = try {
         file.canonicalFile
@@ -44,6 +76,53 @@ object SafeFileOps {
         val p = canonical(parent).path
         return c == p || c.startsWith(p.trimEnd(File.separatorChar) + File.separator)
     }
+
+    /** true se [ancestor] coincide con [file] o e' un suo antenato. */
+    fun isAncestorOrSame(ancestor: File, file: File): Boolean =
+        isSameOrInside(file, ancestor)
+
+    /**
+     * Controllo puro P0 su una destinazione gia' risolta (nome effettivo,
+     * non la cartella): ritorna il codice di rifiuto se scrivere su
+     * [dest] distruggerebbe o ingloberebbe [source], null se e' lecito.
+     *
+     * - dest == source: overwrite su se stesso;
+     * - dest antenato di source (es. incolla /a/b/c.txt con overwrite
+     *   su /a/b): il commit sposterebbe in backup l'intero antenato,
+     *   sorgente inclusa, e poi lo cancellerebbe;
+     * - dest dentro source (cartella copiata in una sua sottocartella).
+     *
+     * Da usare anche nel percorso privilegiato (root/Shizuku) PRIMA di
+     * qualsiasi cp/mv: un rifiuto qui non e' un problema di permessi e
+     * non deve mai essere aggirato con privilegi maggiori.
+     * Il confronto e' su percorsi canonicalizzati: symlink e ".." che
+     * puntano alla sorgente o a un suo antenato vengono riconosciuti.
+     */
+    fun overwriteRefusal(source: File, dest: File): String? {
+        val src = canonical(source).path
+        val dst = canonical(dest).path
+        if (dst == src) return REFUSAL_DEST_IS_SOURCE
+        val dstPrefix = dst.trimEnd(File.separatorChar) + File.separator
+        if (src.startsWith(dstPrefix)) return REFUSAL_DEST_IS_ANCESTOR
+        val srcPrefix = src.trimEnd(File.separatorChar) + File.separator
+        if (dst.startsWith(srcPrefix)) return REFUSAL_DEST_INSIDE_SOURCE
+        return null
+    }
+
+    /**
+     * true/false se [a] e [b] stanno sullo stesso filesystem, null se
+     * non determinabile. Serve a distinguere il fallback copia
+     * cross-volume da un rename fallito per altri motivi.
+     */
+    fun sameFileStore(a: File, b: File): Boolean? = try {
+        Files.getFileStore(canonical(a).toPath()) ==
+            Files.getFileStore(canonical(b).toPath())
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun isCrossVolume(source: File, destDir: File): Boolean =
+        sameFileStore(source, destDir) == false
 
     fun existsNoFollow(file: File): Boolean =
         Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)
@@ -121,6 +200,9 @@ object SafeFileOps {
      */
     fun copyTreeVerified(source: File, dest: File): Boolean {
         if (!existsNoFollow(source) || existsNoFollow(dest)) return false
+        // Mai copiare dentro se stessi o sopra un antenato della
+        // sorgente (ricorsione infinita / distruzione dell'albero).
+        if (overwriteRefusal(source, dest) != null) return false
         val copied = try {
             copyTree(source, dest)
         } catch (_: Exception) {
@@ -155,7 +237,9 @@ object SafeFileOps {
     }
 
     private fun uniqueName(dir: File, preferred: String, reserved: Set<String> = emptySet()): String {
-        val cleanPreferred = preferred.ifBlank { "file" }
+        // Un nome con separatori/".." non deve mai uscire da [dir]:
+        // ripiega sul nome neutro invece di costruire un percorso.
+        val cleanPreferred = if (validDestName(preferred)) preferred else "file"
         fun taken(name: String): Boolean =
             reserved.any { it.equals(name, ignoreCase = true) } ||
                 existsNoFollow(File(dir, name))
@@ -380,12 +464,23 @@ object SafeFileOps {
 
             // Cartella dentro se stessa (o in una sua sottocartella): vietata.
             if (source.isDirectory && !isSymlink(source) && isSameOrInside(destDir, source)) {
-                return@synchronized PasteResult(false)
+                return@synchronized PasteResult(
+                    false, refusal = REFUSAL_DEST_DIR_INSIDE_SOURCE
+                )
+            }
+            // Con overwrite il nome preferito diventa il percorso vero:
+            // separatori/".." lo farebbero uscire da destDir (e potrebbe
+            // puntare alla sorgente o a un suo antenato). Rifiuto.
+            if (overwrite && !validDestName(preferredName)) {
+                return@synchronized PasteResult(
+                    false, refusal = REFUSAL_INVALID_DEST_NAME
+                )
             }
 
             val sameParent = canonical(destDir) == canonical(source.parentFile ?: source)
             val sameName = preferredName.equals(source.name, ignoreCase = false)
             if (sameParent && sameName && isCut) {
+                // Taglia/incolla dove sta gia': no-op, nessun overwrite.
                 return@synchronized PasteResult(
                     committed = true,
                     dest = source,
@@ -394,16 +489,26 @@ object SafeFileOps {
                 )
             }
 
-            // Copia su se stesso: mai overwrite della sorgente, nome libero.
+            // Copia su se stesso senza overwrite: nome libero, come prima.
+            // Con overwrite e' un rifiuto esplicito (dest == sorgente),
+            // non una copia rinominata in silenzio.
             val selfCopy = sameParent && sameName && !isCut
-            val destName = if (overwrite && !selfCopy) {
+            if (selfCopy && overwrite) {
+                return@synchronized PasteResult(
+                    false, refusal = REFUSAL_DEST_IS_SOURCE
+                )
+            }
+            val destName = if (overwrite) {
                 preferredName
             } else {
                 uniqueName(destDir, preferredName, reservedNames)
             }
             var dest = File(destDir, destName)
-            if (isSameOrInside(dest, source) && canonical(dest) == canonical(source)) {
-                return@synchronized PasteResult(false)
+            // P0: destinazione = sorgente, suo antenato (overwrite di
+            // /a/b incollando /a/b/c.txt) o dentro la sorgente: rifiuto
+            // esplicito, da non ritentare con privilegi maggiori.
+            overwriteRefusal(source, dest)?.let { code ->
+                return@synchronized PasteResult(false, refusal = code)
             }
 
             // Taglio senza overwrite: prima rename atomico (stesso
@@ -444,12 +549,16 @@ object SafeFileOps {
                 }
             }
 
+            // Percorso copia: o e' una copia voluta, o il rename atomico
+            // non era possibile. Se i filesystem sono diversi l'esito e'
+            // segnalato come crossVolumeCopy, distinto dal rename.
+            val crossVolume = isCrossVolume(source, destDir)
             val staging = stagingFile(destDir, "paste")
             if (!copyTreeVerified(source, staging)) {
                 deleteTree(staging)
                 return@synchronized PasteResult(false)
             }
-            if (!commitStaging(staging, dest, overwrite && !selfCopy)) {
+            if (!commitStaging(staging, dest, overwrite)) {
                 deleteTree(staging)
                 return@synchronized PasteResult(false)
             }
@@ -458,7 +567,8 @@ object SafeFileOps {
             PasteResult(
                 committed = true,
                 dest = dest,
-                sourceRemoved = removed
+                sourceRemoved = removed,
+                crossVolumeCopy = crossVolume
             )
         } catch (_: Exception) {
             PasteResult(false)
@@ -476,18 +586,33 @@ object SafeFileOps {
      * con nome definitivo.
      */
     fun moveToUnique(source: File, destDir: File, preferredName: String = source.name): File? =
+        moveToUniqueDetailed(source, destDir, preferredName).dest
+
+    /** Come [moveToUnique], con esito cross-volume/rifiuto espliciti. */
+    fun moveToUniqueDetailed(
+        source: File, destDir: File, preferredName: String = source.name
+    ): MoveResult =
         synchronized(lock) {
             try {
-                if (!existsNoFollow(source)) return@synchronized null
+                if (!existsNoFollow(source)) return@synchronized MoveResult()
                 if (!destDir.exists()) destDir.mkdirs()
-                if (!destDir.isDirectory) return@synchronized null
+                if (!destDir.isDirectory) return@synchronized MoveResult()
                 if (source.isDirectory && !isSymlink(source) && isSameOrInside(destDir, source)) {
-                    return@synchronized null
+                    return@synchronized MoveResult(
+                        refusal = REFUSAL_DEST_DIR_INSIDE_SOURCE
+                    )
+                }
+                if (!validDestName(preferredName)) {
+                    return@synchronized MoveResult(
+                        refusal = REFUSAL_INVALID_DEST_NAME
+                    )
                 }
                 // Già nella cartella di destinazione con quel nome: niente da fare.
                 val directDest = File(destDir, preferredName)
-                if (canonical(directDest) == canonical(source)) return@synchronized source
+                if (canonical(directDest) == canonical(source)) return@synchronized MoveResult(source)
 
+                // Calcolato prima di spostare/cancellare la sorgente.
+                val crossVolume = isCrossVolume(source, destDir)
                 // Solo rename atomico: un Files.move semplice tra
                 // filesystem diversi copierebbe senza verifica.
                 val renamed = tryAtomicRenameToStaging(source, destDir, "move")
@@ -496,7 +621,7 @@ object SafeFileOps {
                 if (!stagedByRename) {
                     if (!copyTreeVerified(source, staging)) {
                         deleteTree(staging)
-                        return@synchronized null
+                        return@synchronized MoveResult()
                     }
                 }
 
@@ -512,9 +637,9 @@ object SafeFileOps {
                             // non dichiarare successo pieno, però non perdere
                             // la copia committata. Il chiamante la tratta come
                             // fallimento e l'utente vede entrambe le copie.
-                            return@synchronized null
+                            return@synchronized MoveResult()
                         }
-                        return@synchronized dest
+                        return@synchronized MoveResult(dest, crossVolumeCopy = crossVolume && !stagedByRename)
                     }
                     if (!existsNoFollow(staging)) break
                 }
@@ -534,58 +659,72 @@ object SafeFileOps {
                 } else {
                     deleteTree(staging)
                 }
-                null
+                MoveResult()
             } catch (_: Exception) {
-                null
+                MoveResult()
             }
         }
 
     /** Sposta sostituendo in modo atomico (backup/rollback), per usi mirati. */
-    fun moveReplacing(source: File, dest: File): Boolean = synchronized(lock) {
-        try {
-            val dir = dest.parentFile ?: return@synchronized false
-            if (!existsNoFollow(source)) return@synchronized false
-            if (!dir.exists()) dir.mkdirs()
-            if (!dir.isDirectory) return@synchronized false
-            if (source.isDirectory && !isSymlink(source) && isSameOrInside(dest, source)) {
-                return@synchronized false
-            }
-            if (canonical(source) == canonical(dest) &&
-                !isSymlink(source) && !isSymlink(dest)) return@synchronized true
-            // Rename atomico verso staging nella cartella di destinazione
-            // (stesso filesystem, inode preservato), poi commit con
-            // backup/rollback no-replace: niente copia+hash dell'APK e
-            // finestra TOCTOU ridotta ai due rename. Se il rename atomico
-            // non e' possibile, fallback copia verificata sotto.
-            val renamed = tryAtomicRenameToStaging(source, dir, "replace")
-            if (renamed != null) {
-                if (commitStaging(renamed, dest, overwrite = true)) {
-                    return@synchronized !existsNoFollow(source) && existsNoFollow(dest)
+    fun moveReplacing(source: File, dest: File): Boolean =
+        moveReplacingDetailed(source, dest).committed
+
+    /**
+     * Come [moveReplacing], con esito cross-volume/rifiuto espliciti.
+     * Destinazione = sorgente, suo antenato o dentro la sorgente:
+     * rifiuto P0 (prima dest==source era un no-op "true" e un antenato
+     * della sorgente non era bloccato affatto per i file).
+     */
+    fun moveReplacingDetailed(source: File, dest: File): MoveResult =
+        synchronized(lock) {
+            try {
+                val dir = dest.parentFile ?: return@synchronized MoveResult()
+                if (!existsNoFollow(source)) return@synchronized MoveResult()
+                if (!dir.exists()) dir.mkdirs()
+                if (!dir.isDirectory) return@synchronized MoveResult()
+                overwriteRefusal(source, dest)?.let { code ->
+                    return@synchronized MoveResult(refusal = code)
                 }
-                var restored = false
-                if (!existsNoFollow(source)) {
-                    try {
-                        Files.move(renamed.toPath(), source.toPath())
-                        restored = !existsNoFollow(renamed)
-                    } catch (_: Exception) { }
+                val crossVolume = isCrossVolume(source, dir)
+                // Rename atomico verso staging nella cartella di destinazione
+                // (stesso filesystem, inode preservato), poi commit con
+                // backup/rollback no-replace: niente copia+hash dell'APK e
+                // finestra TOCTOU ridotta ai due rename. Se il rename atomico
+                // non e' possibile, fallback copia verificata sotto.
+                val renamed = tryAtomicRenameToStaging(source, dir, "replace")
+                if (renamed != null) {
+                    if (commitStaging(renamed, dest, overwrite = true)) {
+                        return@synchronized if (!existsNoFollow(source) &&
+                            existsNoFollow(dest)) MoveResult(dest) else MoveResult()
+                    }
+                    var restored = false
+                    if (!existsNoFollow(source)) {
+                        try {
+                            Files.move(renamed.toPath(), source.toPath())
+                            restored = !existsNoFollow(renamed)
+                        } catch (_: Exception) { }
+                    }
+                    if (!restored && existsNoFollow(renamed)) rescueAsBackup(renamed, source)
+                    return@synchronized MoveResult()
                 }
-                if (!restored && existsNoFollow(renamed)) rescueAsBackup(renamed, source)
-                return@synchronized false
+                val staging = stagingFile(dir, "replace")
+                if (!copyTreeVerified(source, staging)) {
+                    deleteTree(staging)
+                    return@synchronized MoveResult()
+                }
+                if (!commitStaging(staging, dest, overwrite = true)) {
+                    deleteTree(staging)
+                    return@synchronized MoveResult()
+                }
+                if (deleteTree(source)) {
+                    MoveResult(dest, crossVolumeCopy = crossVolume)
+                } else {
+                    MoveResult()
+                }
+            } catch (_: Exception) {
+                MoveResult()
             }
-            val staging = stagingFile(dir, "replace")
-            if (!copyTreeVerified(source, staging)) {
-                deleteTree(staging)
-                return@synchronized false
-            }
-            if (!commitStaging(staging, dest, overwrite = true)) {
-                deleteTree(staging)
-                return@synchronized false
-            }
-            deleteTree(source)
-        } catch (_: Exception) {
-            false
         }
-    }
     /** Nome libero (case-insensitive) in [dir], senza riservarlo. */
     fun freeName(dir: File, preferred: String): String = synchronized(lock) { uniqueName(dir, preferred) }
 

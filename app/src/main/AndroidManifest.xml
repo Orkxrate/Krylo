@@ -20,13 +20,13 @@
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- Niente FOREGROUND_SERVICE: nessun service dichiarato.
+         Niente INTERNET nel manifest di base: la stable e' senza rete.
+         Solo la build canary/beta (build.sh fuori repo) inietta
+         INTERNET nel manifest di staging per l'update checker GitHub;
+         build-release.sh verifica che nell'APK finale non ci sia. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
-    <!-- Canary 1.4.7 (test update checker, NON beta): internet SOLO per
-         api.github.com / download APK GitHub, toggle in Impostazioni.
-         Da rivalutare prima di qualsiasi beta pubblica. -->
-    <uses-permission android:name="android.permission.INTERNET" />
     <!-- Shizuku/Sui (1.6.6): accesso privilegiato passivo opzionale.
          Shizuku via ADB = uid shell 2000 (non root pieno); Sui via
          modulo Magisk = uid 0. Solo se scelto in Impostazioni ROOT. -->
@@ -60,10 +60,6 @@
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:taskAffinity="">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
             <!-- Apri con: SOLO funzioni vere di Krylo Manager.
                  Video/* aggiunto in 1.5.9: ora c'e' il lettore interno.
                  octet-stream RIPRISTINATO (1.2.8): molte app (chat,
@@ -139,6 +135,35 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+        <!-- Icona app scelta in Impostazioni: un solo alias attivo.
+             Statica = A2 bianco/azzurro senza monochrome (mai tinta tema).
+             Dinamica = colori Monet sistema + monochrome Android 13+. -->
+        <activity-alias
+            android:name=".LauncherStatic"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="Krylo Manager"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherDynamic"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_dynamic"
+            android:label="Krylo Manager"
+            android:roundIcon="@mipmap/ic_launcher_dynamic"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
         <meta-data
             android:name="moe.shizuku.client.V3_SUPPORT"
             android:value="true" />
