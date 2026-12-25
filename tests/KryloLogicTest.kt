@@ -356,6 +356,23 @@ private fun testSignatureChange() {
     check("candidate beta vc217 trovato", cand?.remoteCode == 217)
     check("candidate segnala cambio firma", cand?.signatureChange == true)
     checkEq("SHA asset non confuso col certificato", "b".repeat(64), cand?.expectedSha256)
+    // Fix canale 1.9.18: marker con certificato UGUALE alla firma
+    // installata = aggiornamento normale, niente alert/disinstalla.
+    val sameSigner = UpdateLogic.SignerInfo(setOf(cert))
+    val candSame = UpdateLogic.findUpdate(listOf(rel), 216, "1.9.17-beta",
+        UpdateLogic.Channel.BETA, sameSigner)
+    check("marker cert uguale installata = normale",
+        candSame != null && !candSame.signatureChange)
+    val diffSigner = UpdateLogic.SignerInfo(setOf("c".repeat(64)))
+    val candDiff = UpdateLogic.findUpdate(listOf(rel), 208, "1.9.16-beta",
+        UpdateLogic.Channel.BETA, diffSigner)
+    check("marker cert diverso installata = alert",
+        candDiff?.signatureChange == true)
+    check("effective: uguale falso, diverso vero, ignota prudenza",
+        !UpdateLogic.effectiveSignatureChange(body, sameSigner) &&
+        UpdateLogic.effectiveSignatureChange(body, diffSigner) &&
+        UpdateLogic.effectiveSignatureChange(body, null) &&
+        !UpdateLogic.effectiveSignatureChange("note normali", diffSigner))
     check("stable non riceve beta firma cambiata",
         UpdateLogic.findUpdate(listOf(rel), 209, "2.0.5", UpdateLogic.Channel.STABLE) == null)
 }

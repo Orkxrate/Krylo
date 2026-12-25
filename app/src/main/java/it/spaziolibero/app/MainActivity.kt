@@ -518,6 +518,11 @@ class MainActivity : Activity() {
                 toast(t("operation_cancelled"))
             }.apply { minHeight = dp(48); minimumHeight = dp(48); maxLines = 1 })
             progressCardView = card
+            if (animationsOn()) {
+                card.alpha = 0f; card.translationY = dp(18).toFloat()
+                card.animate().alpha(1f).translationY(0f).setDuration(240)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+            }
             overlay.addView(card, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM).apply {
@@ -597,6 +602,7 @@ class MainActivity : Activity() {
     private fun appLocale(): Locale = Locale(langCode())
     private fun t(key: String): String {
         val lang = langCode()
+        (STRINGS45[lang]?.get(key) ?: STRINGS45["en"]?.get(key))?.let { return it }
         (STRINGS44[lang]?.get(key) ?: STRINGS44["en"]?.get(key))?.let { return it }
         (STRINGS43[lang]?.get(key) ?: STRINGS43["en"]?.get(key))?.let { return it }
         (STRINGS42[lang]?.get(key) ?: STRINGS42["en"]?.get(key))?.let { return it }
@@ -679,6 +685,15 @@ class MainActivity : Activity() {
         // Audit: options TalkBack, cancel cooperativo, validazione
         // split pre-sessione, hint cestino (origine), 6 lingue.
         // Beta 1.9.17: cambio firma, alert pre-installazione. 6 lingue.
+        // 1.6.56 canary interna: editor testo interno scrivibile.
+        private val STRINGS45: Map<String, Map<String, String>> = mapOf(
+            "it" to mapOf("text_save" to "Salva", "text_saved" to "File salvato", "text_save_fail" to "Salvataggio non riuscito: file originale non toccato", "text_write_here" to "Scrivi qui\u2026", "text_too_large_ro" to "File grande: anteprima dei primi 512 KB, sola lettura per non perdere il resto.", "text_binary_ro" to "Contenuto non testuale o non UTF-8: sola lettura, niente salvataggio.", "text_unsaved_t" to "Modifiche non salvate", "text_unsaved_msg" to "Chiudere senza salvare le modifiche?", "text_discard" to "Chiudi senza salvare", "text_changed_on_disk" to "Il file \u00e8 cambiato su disco: salvataggio bloccato per non sovrascrivere le altre modifiche."),
+            "en" to mapOf("text_save" to "Save", "text_saved" to "File saved", "text_save_fail" to "Save failed: original file untouched", "text_write_here" to "Write here\u2026", "text_too_large_ro" to "Large file: preview of the first 512 KB, read-only so the rest is not lost.", "text_binary_ro" to "Non-text or non-UTF-8 content: read-only, saving disabled.", "text_unsaved_t" to "Unsaved changes", "text_unsaved_msg" to "Close without saving your changes?", "text_discard" to "Close without saving", "text_changed_on_disk" to "The file changed on disk: saving blocked so the other changes are not overwritten."),
+            "es" to mapOf("text_save" to "Guardar", "text_saved" to "Archivo guardado", "text_save_fail" to "No se pudo guardar: archivo original intacto", "text_write_here" to "Escribe aqu\u00ed\u2026", "text_too_large_ro" to "Archivo grande: vista previa de los primeros 512 KB, solo lectura para no perder el resto.", "text_binary_ro" to "Contenido no textual o no UTF-8: solo lectura, sin guardar.", "text_unsaved_t" to "Cambios sin guardar", "text_unsaved_msg" to "\u00bfCerrar sin guardar los cambios?", "text_discard" to "Cerrar sin guardar", "text_changed_on_disk" to "El archivo cambi\u00f3 en disco: guardado bloqueado para no sobrescribir los otros cambios."),
+            "fr" to mapOf("text_save" to "Enregistrer", "text_saved" to "Fichier enregistr\u00e9", "text_save_fail" to "\u00c9chec de l'enregistrement : fichier original intact", "text_write_here" to "\u00c9crivez ici\u2026", "text_too_large_ro" to "Gros fichier : aper\u00e7u des premiers 512 Ko, lecture seule pour ne pas perdre le reste.", "text_binary_ro" to "Contenu non textuel ou non UTF-8 : lecture seule, enregistrement d\u00e9sactiv\u00e9.", "text_unsaved_t" to "Modifications non enregistr\u00e9es", "text_unsaved_msg" to "Fermer sans enregistrer les modifications ?", "text_discard" to "Fermer sans enregistrer", "text_changed_on_disk" to "Le fichier a chang\u00e9 sur le disque : enregistrement bloqu\u00e9 pour ne pas \u00e9craser les autres modifications."),
+            "de" to mapOf("text_save" to "Speichern", "text_saved" to "Datei gespeichert", "text_save_fail" to "Speichern fehlgeschlagen: Originaldatei unver\u00e4ndert", "text_write_here" to "Hier schreiben\u2026", "text_too_large_ro" to "Gro\u00dfe Datei: Vorschau der ersten 512 KB, nur Lesen, damit der Rest nicht verloren geht.", "text_binary_ro" to "Kein Text oder kein UTF-8: nur Lesen, Speichern deaktiviert.", "text_unsaved_t" to "Nicht gespeicherte \u00c4nderungen", "text_unsaved_msg" to "Ohne Speichern der \u00c4nderungen schlie\u00dfen?", "text_discard" to "Ohne Speichern schlie\u00dfen", "text_changed_on_disk" to "Die Datei wurde auf dem Datentr\u00e4ger ge\u00e4ndert: Speichern blockiert, damit die anderen \u00c4nderungen nicht \u00fcberschrieben werden."),
+            "pt" to mapOf("text_save" to "Guardar", "text_saved" to "Ficheiro guardado", "text_save_fail" to "Falha ao guardar: ficheiro original intacto", "text_write_here" to "Escreve aqui\u2026", "text_too_large_ro" to "Ficheiro grande: pr\u00e9-visualiza\u00e7\u00e3o dos primeiros 512 KB, s\u00f3 leitura para n\u00e3o perder o resto.", "text_binary_ro" to "Conte\u00fado n\u00e3o textual ou n\u00e3o UTF-8: s\u00f3 leitura, guardar desativado.", "text_unsaved_t" to "Altera\u00e7\u00f5es n\u00e3o guardadas", "text_unsaved_msg" to "Fechar sem guardar as altera\u00e7\u00f5es?", "text_discard" to "Fechar sem guardar", "text_changed_on_disk" to "O ficheiro mudou no disco: guardar bloqueado para n\u00e3o substituir as outras altera\u00e7\u00f5es.")
+        )
         private val STRINGS44: Map<String, Map<String, String>> = mapOf(
             "it" to mapOf("upd_sig_change_warn" to "\u26a0\ufe0f Firma cambiata in questa beta: non si installa sopra la vecchia. Scarica l'APK in Download, disinstalla la vecchia beta, poi installa l'APK da Download. Impostazioni app perse; il cestino Krylo in memoria resta.", "upd_sig_download" to "Scarica in Download", "upd_sig_saved" to "APK salvato in Download. Ora disinstalla la vecchia beta Krylo, poi installa questo APK da Download. Impostazioni app perse; il cestino Krylo in memoria resta.", "upd_sig_verify_fail" to "Download bloccato: firma nuova non corrispondente a quella dichiarata. File eliminato, niente installazione."),
             "en" to mapOf("upd_sig_change_warn" to "\u26a0\ufe0f Signing key changed in this beta: it cannot install over the old one. Download the APK to Download, uninstall the old beta, then install the APK from Download. App settings are lost; the Krylo trash in storage stays.", "upd_sig_download" to "Download to Download folder", "upd_sig_saved" to "APK saved to Download. Now uninstall the old Krylo beta, then install this APK from Download. App settings are lost; the Krylo trash in storage stays.", "upd_sig_verify_fail" to "Download blocked: new signature does not match the declared one. File deleted, nothing installed."),
@@ -2673,7 +2688,7 @@ class MainActivity : Activity() {
                     scrollView.post {
                         rowViews[saved.first().absolutePath]?.first?.let { row ->
                             if (animationsOn()) scrollView.smoothScrollTo(0, (row.parent as View).top)
-                            else scrollView.scrollTo(0, (row.parent as View).top)
+                else scrollView.scrollTo(0, (row.parent as View).top)
                         }
                     }
                     notifyMediaAdded(saved.map { it.absolutePath })
@@ -2846,20 +2861,54 @@ class MainActivity : Activity() {
     // decelerazione, niente replay quando una barra viene solo
     // aggiornata (selezione/Pulizia la ricostruiscono a ogni tocco).
     private fun animationsOn() = prefBool("animations", true)
+    // Transizione schermata pulita (video Stefano 25 dic: vecchia/nuova
+    // si sovrapponevano in dissolvenza e l'header garbugliava). Mai alpha
+    // sul contenitore: la schermata nuova resta opaca, niente vecchia
+    // sotto. Reset a ogni navigazione cosi' un'animazione in corso del
+    // tab precedente non viene ereditata da categoria/cartella nuova.
+    private fun resetContentTransition() {
+        if (!::content.isInitialized) return
+        content.animate().cancel()
+        content.alpha = 1f; content.translationY = 0f; content.translationX = 0f
+        content.scaleX = 1f; content.scaleY = 1f
+    }
+    private fun animateContentIn() {
+        // Transizione fluida DOPO la ricostruzione: vecchia schermata
+        // gia' rimossa (niente overlap/doppio header), fondo opaco
+        // crema sotto, fade+salita breve con decelerazione. Mai alpha
+        // impostata prima di ricostruire, mai animazione residua del
+        // tab precedente (cancel+reset in testa). Toggle spento:
+        // istantaneo per scelta utente.
+        resetContentTransition()
+        if (!animationsOn()) return
+        content.alpha = 0f; content.translationY = dp(14).toFloat()
+        content.animate().alpha(1f).translationY(0f).setDuration(240)
+            .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f))
+            .withEndAction { resetContentTransition() }.start()
+    }
     private fun haptic(view: View, constant: Int =
         android.view.HapticFeedbackConstants.KEYBOARD_TAP) {
         try { view.performHapticFeedback(constant) } catch (e: Exception) { }
     }
     private fun pressFeedback(view: View) {
+        // Pressione fluida e sottile (0.985, non 0.97: le righe larghe
+        // non "saltano" ai bordi), ritorno decelerato, cancel a ogni
+        // nuovo tocco cosi' nessuna scala residua resta appesa durante
+        // scroll/selezione. Toggle spento: nessuna scala.
         view.setOnTouchListener { v, ev ->
             when (ev.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN ->
-                    if (animationsOn()) v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90).start()
-                android.view.MotionEvent.ACTION_UP,
-                android.view.MotionEvent.ACTION_CANCEL ->
-                    if (animationsOn()) v.animate().scaleX(1f).scaleY(1f).setDuration(140)
+                android.view.MotionEvent.ACTION_DOWN -> if (animationsOn()) {
+                    v.animate().cancel()
+                    v.animate().scaleX(0.985f).scaleY(0.985f).setDuration(120)
                         .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
-                    else { v.animate().cancel(); v.scaleX = 1f; v.scaleY = 1f }
+                }
+                android.view.MotionEvent.ACTION_UP,
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    v.animate().cancel()
+                    if (animationsOn()) v.animate().scaleX(1f).scaleY(1f).setDuration(200)
+                        .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+                    else { v.scaleX = 1f; v.scaleY = 1f }
+                }
             }
             false
         }
@@ -2872,11 +2921,16 @@ class MainActivity : Activity() {
         val fresh = overlayKind != kind
         overlayKind = kind
         view.animate().cancel()
+        // Salita fluida solo alla prima comparsa della barra: i
+        // re-render a ogni selezione non la rigiocano (niente salto),
+        // fondo opaco, fine animazione = stato pulito.
         if (fresh && animationsOn()) {
-            view.alpha = 0f; view.translationY = dp(16).toFloat()
-            view.animate().alpha(1f).translationY(0f).setDuration(220)
-                .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+            view.alpha = 0f; view.translationY = dp(18).toFloat()
+            view.animate().alpha(1f).translationY(0f).setDuration(240)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f))
+                .withEndAction { view.alpha = 1f; view.translationY = 0f }.start()
         } else { view.alpha = 1f; view.translationY = 0f }
+        view.translationX = 0f; view.scaleX = 1f; view.scaleY = 1f
     }
     private fun rounded(bg: Int, r: Int = 18) = GradientDrawable().apply {
         setColor(bg); cornerRadius = dp(r).toFloat()
@@ -3048,7 +3102,7 @@ class MainActivity : Activity() {
             val active = tab == key
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                setPadding(dp(2), dp(6), dp(2), dp(4)); minimumHeight = dp(52)
+                setPadding(dp(2), dp(6), dp(2), dp(4)); minimumHeight = dp(56)
                 contentDescription = title
                 isSelected = active; isClickable = true; isFocusable = true
                 if (active) background = rounded(accentSoft, 14)
@@ -3065,7 +3119,7 @@ class MainActivity : Activity() {
             item.addView(label(title, 11f, if (active) ink else muted, active).apply {
                 gravity = Gravity.CENTER; maxLines = 1
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            bottomNav.addView(item, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT).apply { weight = 1f })
+            bottomNav.addView(item, lp(0, dp(56)).apply { weight = 1f })
         }
     }
 
@@ -3086,8 +3140,8 @@ class MainActivity : Activity() {
         pullHapticDone = false
         if (content.translationY != 0f) {
             content.animate().cancel()
-            if (animationsOn()) content.animate().translationY(0f).setDuration(180)
-                .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+            if (animationsOn()) content.animate().translationY(0f).setDuration(260)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
             else content.translationY = 0f
         }
         pullIndicator.visibility = View.GONE
@@ -3136,11 +3190,12 @@ class MainActivity : Activity() {
                     resetPull(); pullCancelled = true; return false
                 }
                 val pull = (dy - dp(56)).coerceIn(0f, dp(150).toFloat())
+                // Il contenuto segue il dito con resistenza (fluido,
+                // non a scatti) e torna decelerato al rilascio.
+                content.animate().cancel()
                 content.translationY = pull * 0.5f
                 pullIndicator.text = t("pull_refresh")
                 pullIndicator.visibility = if (pull > dp(28)) View.VISIBLE else View.GONE
-                // Aptico una sola volta al superamento della soglia di
-                // rilascio, non a ogni movimento e non di nuovo al rilascio.
                 if (!pullHapticDone && content.translationY > dp(56)) {
                     pullHapticDone = true; haptic(content)
                 }
@@ -3198,13 +3253,11 @@ class MainActivity : Activity() {
 
     private fun showTab(key: String) {
         tab = key; searchActive = false; selected.clear(); overlay.removeAllViews(); hideFab(); overlayKind = null; if (key != "pulizia") cleanReveal = null
-        content.animate().cancel()
-        if (animationsOn()) {
-            // Mai alpha 0 (lampo vuoto): dissolvenza breve stile Pixel.
-            content.alpha = 0.35f; content.translationY = dp(8).toFloat()
-            content.animate().alpha(1f).translationY(0f).setDuration(200)
-                .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
-        } else { content.alpha = 1f; content.translationY = 0f }
+        resetContentTransition()
+        // Schermata nuova dall'alto: senza reset ereditava lo scroll del
+        // tab precedente, clampato a meta' pagina = salto. Impostazioni
+        // ripristina la sua posizione in showSettings.
+        if (key != "impostazioni" && ::scrollView.isInitialized) scrollView.scrollTo(0, 0)
         // Tap su File (come ogni cambio tab) azzera il filtro categoria:
         // la categoria si entra solo dalla Home.
         categoryFilter = null
@@ -3216,6 +3269,7 @@ class MainActivity : Activity() {
             "cestino" -> showTrash()
             "impostazioni" -> showSettings()
         }
+        animateContentIn()
         if (operationInProgress) showProgressCard()
     }
     private fun refresh(invalidate: Boolean = false) {
@@ -3446,7 +3500,7 @@ class MainActivity : Activity() {
                     pressFeedback(this)
                     setOnClickListener {
                         haptic(this)
-                        categoryFilter = name to exts; tab = "file"; buildBottomNav(); showFiles()
+                        resetContentTransition(); categoryFilter = name to exts; tab = "file"; buildBottomNav(); showFiles(); animateContentIn()
                     }
                 }
                 tile.addView(ImageView(this).apply {
@@ -4082,13 +4136,20 @@ class MainActivity : Activity() {
         if (selected.isNotEmpty() || clipboard != null || !inRealFolder()) {
             fab.visibility = View.GONE; return
         }
-        // Solo visibilita'/stile: posizione fissa ancorata in buildUi,
-        // nessuna animazione di ingresso che lo sposti.
+        // Posizione fissa ancorata in buildUi; ingresso fluido
+        // fade+scala solo se era nascosto, mai replay a ogni render.
+        val wasGone = fab.visibility != View.VISIBLE
         fab.background = rounded(gold, 28)
         fab.setTextColor(onGold)
-        fab.alpha = if (prefBool("fab_transparent", false)) 0.55f else 1f
+        val targetAlpha = if (prefBool("fab_transparent", false)) 0.55f else 1f
         fab.translationY = 0f; fab.translationX = 0f
         fab.visibility = View.VISIBLE
+        fab.animate().cancel()
+        if (wasGone && animationsOn()) {
+            fab.alpha = 0f; fab.scaleX = 0.8f; fab.scaleY = 0.8f
+            fab.animate().alpha(targetAlpha).scaleX(1f).scaleY(1f).setDuration(220)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+        } else { fab.alpha = targetAlpha; fab.scaleX = 1f; fab.scaleY = 1f }
     }
     private fun createTextFile() {
         if (!inRealFolder()) return
@@ -4099,13 +4160,10 @@ class MainActivity : Activity() {
                 val f = File(currentDir, if (name.contains(".")) name else "$name.txt")
                 try {
                     if (f.createNewFile()) {
-                        invalidateCache(); toast(t("done"))
-                        selected.clear(); selected.add(f.absolutePath); savedScrollY = 0; showFiles()
-                        scrollView.post {
-                            rowViews[f.absolutePath]?.first?.let { row ->
-                                if (animationsOn()) scrollView.smoothScrollTo(0, maxOf(0, (row.parent as View).top - dp(12))) else scrollView.scrollTo(0, maxOf(0, (row.parent as View).top - dp(12)))
-                            }
-                        }
+                        invalidateCache(); selected.clear(); savedScrollY = 0; showFiles()
+                        // Nuovo file = si scrive subito: editor interno
+                        // scrivibile, non solo file vuoto nella lista.
+                        viewText(f)
                     } else toast(t("exists_already"))
                 }
                 catch (e: Exception) { toast(t("share_fail")) }
@@ -4505,7 +4563,7 @@ class MainActivity : Activity() {
         }
         if (!preserveSelection) selected.clear()
         currentDir = dir; categoryFilter = null; searchActive = false; searchRoot = null; fileSearchOpen = false
-        savedScrollY = 0; restoreScroll = true; tab = "file"; buildBottomNav(); showFiles()
+        savedScrollY = 0; restoreScroll = true; tab = "file"; resetContentTransition(); buildBottomNav(); showFiles(); animateContentIn()
     }
     private fun navBack() {
         val prev = navBackStack.removeLastOrNull() ?: return
@@ -4742,6 +4800,7 @@ class MainActivity : Activity() {
         if (filter != null) {
             fun render(results: List<File>) {
                 if (tab != "file" || categoryFilter != filter) return
+                resetContentTransition()
                 content.removeAllViews(); rowViews.clear()
                 if (selected.isNotEmpty()) selectionBar() else if (clipboard != null) pasteBar()
                 showFab()
@@ -6934,17 +6993,184 @@ class MainActivity : Activity() {
     }
 
     private fun viewText(f: File) {
+        // Editor interno serio (segnalazione Stefano 25/12/2026):
+        // tap su file testo = scrivibile con Salva/Chiudi; Nuovo file
+        // apre qui subito. File oltre 512 KB: anteprima troncata in
+        // sola lettura, mai salvare il troncato sopra l'originale.
+        // Contenuto binario/non UTF-8: sola lettura onesta.
         thread {
-            val text = try {
+            val cap = 512L * 1024
+            val sizeAtOpen = try { f.length() } catch (e: Exception) { 0L }
+            val mtimeAtOpen = try { f.lastModified() } catch (e: Exception) { 0L }
+            var truncated = sizeAtOpen > cap
+            var readOnlyReason: String? = if (truncated) t("text_too_large_ro") else null
+            var text = ""
+            var hasBom = false
+            var crlf = false
+            var originalDigest: ByteArray? = null
+            try {
                 val bytes = f.inputStream().use { input ->
-                    readBytesCapped(input, 512L * 1024) ?: ByteArray(0)
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(65536)
+                    var remaining = cap
+                    while (remaining > 0) {
+                        val n = input.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
+                        if (n < 0) break
+                        out.write(buf, 0, n); remaining -= n
+                    }
+                    out.toByteArray()
                 }
-                String(bytes, Charsets.UTF_8).take(200_000)
-            } catch (e: Exception) { "" }
+                if (bytes.any { it == 0.toByte() }) {
+                    readOnlyReason = t("text_binary_ro")
+                    text = String(bytes, Charsets.UTF_8)
+                } else {
+                    val body = if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() &&
+                        bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) {
+                        hasBom = true; bytes.copyOfRange(3, bytes.size)
+                    } else bytes
+                    try {
+                        text = Charsets.UTF_8.newDecoder()
+                            .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                            .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                            .decode(java.nio.ByteBuffer.wrap(body)).toString()
+                    } catch (e: Exception) {
+                        // Ultimo carattere tagliato dal cap != file non
+                        // UTF-8: se troncato resta anteprima sola lettura.
+                        if (!truncated) readOnlyReason = t("text_binary_ro")
+                        text = String(body, Charsets.UTF_8)
+                    }
+                }
+                crlf = text.contains("\r\n")
+                if (!truncated) originalDigest =
+                    java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+            } catch (e: Exception) {
+                readOnlyReason = t("text_binary_ro"); text = ""
+            }
+            val editable = readOnlyReason == null
             runOnUiThread {
-                val tv = label(text.ifEmpty { "(vuoto)" }, 14f, ink).apply { setPadding(dp(16), dp(12), dp(16), dp(12)) }
-                dialog().setTitle(f.name).setView(ScrollView(this).apply { addView(tv) })
-                    .setPositiveButton("OK", null).show()
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val editor = EditText(this).apply {
+                    inputType = InputType.TYPE_CLASS_TEXT or
+                        InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                        InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                    imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_NONE
+                    gravity = Gravity.TOP or Gravity.START
+                    hint = t("text_write_here")
+                    setText(text)
+                    isFocusable = true; isFocusableInTouchMode = true
+                    isCursorVisible = editable
+                    if (!editable) keyListener = null
+                }
+                styleInput(editor)
+                editor.ellipsize = null; editor.isSingleLine = false
+                editor.setHorizontallyScrolling(false)
+                val editorH = minOf(dp(380),
+                    (resources.displayMetrics.heightPixels * 0.55f).toInt())
+                (editor.layoutParams as? LinearLayout.LayoutParams)?.height = editorH
+                val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                readOnlyReason?.let { reason ->
+                    box.addView(label(reason, 13f, muted).apply {
+                        ellipsize = null; maxLines = 4
+                        setPadding(dp(20), dp(10), dp(20), dp(2))
+                    })
+                }
+                box.addView(editor)
+                var dirty = false
+                editor.addTextChangedListener(object : android.text.TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                    override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) { dirty = true }
+                    override fun afterTextChanged(s: android.text.Editable?) {}
+                })
+                val builder = dialog().setTitle(f.name).setView(box)
+                    .setCancelable(false)
+                if (editable) builder.setPositiveButton(t("text_save"), null)
+                builder.setNegativeButton(t("close"), null)
+                val dlg = builder.create()
+                fun requestClose() {
+                    if (!editable || !dirty) { dlg.dismiss(); return }
+                    dialog().setTitle(t("text_unsaved_t"))
+                        .setMessage(t("text_unsaved_msg"))
+                        .setPositiveButton(t("text_discard")) { _, _ -> dlg.dismiss() }
+                        .setNegativeButton(t("cancel"), null).show()
+                }
+                dlg.setOnKeyListener { _, keyCode, event ->
+                    if (keyCode == android.view.KeyEvent.KEYCODE_BACK &&
+                        event.action == android.view.KeyEvent.ACTION_UP) {
+                        requestClose(); true
+                    } else false
+                }
+                dlg.show()
+                dlg.window?.setSoftInputMode(
+                    android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or
+                        android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                dlg.getButton(AlertDialog.BUTTON_NEGATIVE)
+                    ?.setOnClickListener { haptic(it); requestClose() }
+                if (editable) {
+                    editor.requestFocus()
+                    try { editor.setSelection(editor.text.length) } catch (e: Exception) {}
+                    dlg.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener { btnView ->
+                        haptic(btnView)
+                        var outText = editor.text.toString()
+                        if (crlf) outText = outText.replace("\r\n", "\n").replace("\n", "\r\n")
+                        val payload = (if (hasBom) byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
+                            else ByteArray(0)) + outText.toByteArray(Charsets.UTF_8)
+                        btnView.isEnabled = false
+                        thread {
+                            var result = 0 // 0 ok, 1 cambiato su disco, 2 errore
+                            var tmp: File? = null
+                            try {
+                                if (!f.exists() || f.length() != sizeAtOpen ||
+                                    f.lastModified() != mtimeAtOpen) {
+                                    result = 1
+                                } else {
+                                    val dir = f.parentFile ?: throw Exception("no parent")
+                                    tmp = File(dir, ".krylo-edit-" +
+                                        java.util.UUID.randomUUID().toString() + ".tmp")
+                                    java.io.FileOutputStream(tmp).use { out ->
+                                        out.write(payload); out.flush(); out.fd.sync()
+                                    }
+                                    try {
+                                        if (f.canExecute()) tmp.setExecutable(true, false)
+                                    } catch (e: Exception) {}
+                                    // Ricontrollo subito prima del rename:
+                                    // dimensione, mtime e hash originale.
+                                    val nowDigest = try {
+                                        val b = f.inputStream().use { input ->
+                                            readBytesCapped(input, cap)
+                                        }
+                                        if (b == null) null else
+                                            java.security.MessageDigest
+                                                .getInstance("SHA-256").digest(b)
+                                    } catch (e: Exception) { null }
+                                    if (f.length() != sizeAtOpen ||
+                                        f.lastModified() != mtimeAtOpen ||
+                                        originalDigest == null || nowDigest == null ||
+                                        !originalDigest!!.contentEquals(nowDigest)) {
+                                        result = 1
+                                    } else if (!tmp.renameTo(f)) {
+                                        result = 2
+                                    }
+                                }
+                            } catch (e: Exception) { result = 2 }
+                            finally {
+                                try { tmp?.let { if (it.exists()) it.delete() } }
+                                catch (e: Exception) {}
+                            }
+                            runOnUiThread {
+                                btnView.isEnabled = true
+                                when (result) {
+                                    0 -> {
+                                        dirty = false; invalidateCache()
+                                        notifyMediaAdded(listOf(f.absolutePath))
+                                        toast(t("text_saved")); dlg.dismiss()
+                                    }
+                                    1 -> toast(t("text_changed_on_disk"), true)
+                                    else -> toast(t("text_save_fail"), true)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -7332,7 +7558,7 @@ class MainActivity : Activity() {
             if (dark) R.style.Theme_DialogDark else R.style.Theme_DialogLight) {
         override fun create(): AlertDialog {
             val d = super.create()
-            if (!animationsOn()) d.window?.setWindowAnimations(0)
+            d.window?.setWindowAnimations(if (animationsOn()) R.style.KryloDialogAnimation else 0)
             // Costruisci contenuto e pulsanti PRIMA di show() e applica
             // stile/dimensione in modo sincrono: con un post dopo la
             // prima apertura la finestra nasceva con dimensione di
@@ -7376,12 +7602,15 @@ class MainActivity : Activity() {
                         when (ev.actionMasked) {
                             android.view.MotionEvent.ACTION_DOWN -> {
                                 haptic(v)
-                                if (animationsOn()) v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90).start()
+                                if (animationsOn()) { v.animate().cancel()
+                                    v.animate().scaleX(0.985f).scaleY(0.985f).setDuration(120).start() }
                             }
                             android.view.MotionEvent.ACTION_UP,
                             android.view.MotionEvent.ACTION_CANCEL -> {
-                                if (animationsOn()) v.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
-                                else { v.animate().cancel(); v.scaleX = 1f; v.scaleY = 1f }
+                                v.animate().cancel()
+                                if (animationsOn()) v.animate().scaleX(1f).scaleY(1f).setDuration(200)
+                                    .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+                                else { v.scaleX = 1f; v.scaleY = 1f }
                             }
                         }
                         false
@@ -7391,22 +7620,6 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            // Altezza max 90% schermo: se il contenuto la supera, la
-            // finestra si limita e il contenuto scorre dentro.
-            d.window?.decorView?.viewTreeObserver?.addOnGlobalLayoutListener(
-                object : android.view.ViewTreeObserver.OnGlobalLayoutListener {
-                    override fun onGlobalLayout() {
-                        val decor = d.window?.decorView ?: return
-                        decor.viewTreeObserver.removeOnGlobalLayoutListener(this)
-                        val maxH = (resources.displayMetrics.heightPixels * 0.90f).toInt()
-                        if (decor.height > maxH) {
-                            val safeW = minOf(
-                                (resources.displayMetrics.widthPixels * 0.90f).toInt(),
-                                dp(560))
-                            d.window?.setLayout(safeW, maxH)
-                        }
-                    }
-                })
             return d
         }
     }
@@ -10227,7 +10440,10 @@ class MainActivity : Activity() {
                     releases, installedVersionCode(), installedVersionName(),
                     // P0: mai incrociare i canali beta/stable.
                     if (STABLE_CHANNEL) UpdateLogic.Channel.STABLE
-                    else UpdateLogic.Channel.BETA)
+                    else UpdateLogic.Channel.BETA,
+                    // Marker cambio firma: alert solo se certificato
+                    // dichiarato diverso dalla firma installata.
+                    signerInfo(packageName, null))
                 // Throttle solo dopo un controllo riuscito: offline al
                 // primo avvio non deve bloccare il controllo per 24h.
                 prefs.edit().putLong("update_last_check", System.currentTimeMillis()).apply()

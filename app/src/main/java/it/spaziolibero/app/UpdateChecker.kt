@@ -90,6 +90,26 @@ object UpdateLogic {
     fun extractExpectedSigner(body: String): String? =
         newSignerRegex.find(body)?.groupValues?.get(1)?.lowercase()
 
+    /**
+     * Cambio firma EFFETTIVO per questa installazione: il marker
+     * nelle note attiva alert/disinstallazione SOLO se il
+     * certificato dichiarato e' diverso dalla firma installata.
+     * Se dichiarato == installata (es. beta successive alla 1.9.17,
+     * stessa chiave nuova) e' un aggiornamento normale. Firma
+     * installata ignota: prudenza, alert (il flusso disinstalla/
+     * installa funziona comunque; il contrario fallirebbe).
+     */
+    fun effectiveSignatureChange(body: String,
+                                 installed: SignerInfo?): Boolean {
+        if (!extractSignatureChange(body)) return false
+        val expected = extractExpectedSigner(body) ?: return true
+        val current = installed?.current
+            ?.map { it.trim().lowercase() }?.filter { it.isNotEmpty() }
+            .orEmpty()
+        if (current.isEmpty()) return true
+        return expected !in current
+    }
+
     // ---------- Parsing GitHub Releases API ----------
     fun parseReleases(json: String): List<Release> {
         val root = JsonParser(json).parse() as? List<*> ?: return emptyList()
@@ -396,7 +416,8 @@ object UpdateLogic {
         releases: List<Release>,
         installedCode: Long,
         installedName: String,
-        channel: Channel
+        channel: Channel,
+        installedSigner: SignerInfo? = null
     ): Candidate? {
         val installedVer = parseVersion(installedName)
         val candidates = mutableListOf<Candidate>()
@@ -420,7 +441,7 @@ object UpdateLogic {
             }
             candidates.add(Candidate(rel, asset, remoteCode,
                 extractSha256(rel.body, asset, rel.assets), fallback,
-                extractSignatureChange(rel.body),
+                effectiveSignatureChange(rel.body, installedSigner),
                 extractExpectedSigner(rel.body)))
         }
         return candidates.sortedWith(

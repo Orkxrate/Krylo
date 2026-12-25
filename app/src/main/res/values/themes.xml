@@ -7,15 +7,19 @@
         <item name="android:fontFamily">sans</item>
     </style>
     <style name="Theme.DialogDark" parent="android:Theme.Material.Dialog.Alert">
-        <item name="android:windowAnimationStyle">@android:style/Animation.Dialog</item>
+        <item name="android:windowAnimationStyle">@style/KryloDialogAnimation</item>
         <item name="android:windowBackground">#221F1B</item>
         <item name="android:textColorPrimary">#F5F0E8</item>
         <item name="android:textColorSecondary">#A8A29E</item>
     </style>
     <style name="Theme.DialogLight" parent="android:Theme.Material.Light.Dialog.Alert">
-        <item name="android:windowAnimationStyle">@android:style/Animation.Dialog</item>
+        <item name="android:windowAnimationStyle">@style/KryloDialogAnimation</item>
         <item name="android:windowBackground">#FFFDF8</item>
         <item name="android:textColorPrimary">#1C1917</item>
         <item name="android:textColorSecondary">#78716C</item>
+    </style>
+    <style name="KryloDialogAnimation">
+        <item name="android:windowEnterAnimation">@anim/dialog_fade_in</item>
+        <item name="android:windowExitAnimation">@anim/dialog_fade_out</item>
     </style>
 </resources>
