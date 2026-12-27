@@ -634,6 +634,12 @@ class MainActivity : Activity() {
         // testi stable in STRINGS25. Gli aggiornamenti automatici
         // restano solo nel canale beta, come deciso da Stefano.
         private const val STABLE_CHANNEL = false
+        // Marker verificato da build.sh nel dex finale: la build stable
+        // lo riscrive a krylo-channel:stable solo nella copia di staging,
+        // insieme a STABLE_CHANNEL=true. Se il dex contiene il marker
+        // dell'altro canale, la build fallisce invece di consegnare
+        // una stable compilata come beta (bug 2.0.7).
+        private const val CHANNEL_MARKER = "krylo-channel:beta"
         // 1.6.5 canary interna: audit traduzioni. Testi prima hardcoded
         // in italiano (installazione APK/APKS, soglie Pulizia, lingua,
         // plugin, bug report) ora in tutte e 6 le lingue.
@@ -2131,6 +2137,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        android.util.Log.i("Krylo", CHANNEL_MARKER)
         initPrivileged()
         applyTheme()
         buildUi()
