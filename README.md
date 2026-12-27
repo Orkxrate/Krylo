@@ -10,19 +10,19 @@ Honest file manager and cleaner for Android. No ads, no tracking. In the public 
 - Restorable trash with copy-verify-delete
 - Material You (Monet) colors, light/dark/system theme
 - 6 languages: English, Italian, Spanish, French, German, Portuguese
-- Internal viewers for images, text, audio and PDF
+- Internal viewers for images, audio and PDF, plus a built-in text editor (files over 512 KB, binary or non-UTF-8 files open read-only with a warning)
 - PDF annotations (highlight, underline, ink, free text, sticky notes) saved as native PDF annotations on a copy, preserving selectable text, links and forms
 - Root support for Android/data and Android/obb (optional)
 
 ## Plugins
 Optional official plugins are separate APKs, downloadable from the
-[plugins-v1.1.0 release](https://github.com/Orkxrate/Krylo/releases/tag/plugins-v1.1.0)
+[plugins-v1.2.0 release](https://github.com/Orkxrate/Krylo/releases/tag/plugins-v1.2.0)
 and listed in [`plugins/`](plugins/README.md) with a machine-readable
 [`plugins/catalog.json`](plugins/catalog.json). Plugins: Krylo Image Converter, Krylo Text Editor, Krylo Batch Rename, Krylo Audio Extractor, Krylo Folder Backup and Krylo Document Scanner (all no permissions, no internet), with the same Monet UI, header, cards and pills as Krylo Manager, following the theme, language, background and animation setting chosen in Krylo, in a non-immersive window with correct system insets. The in-app catalog compares installed plugin versions and offers updates.
 
 ## Channels
-- **Stable**: tested releases. The current stable is **2.0.2**; it has no internet permission and no in-app update checker, and official plugin downloads open in your browser.
-- **Beta**: public pre-releases on GitHub with automatic update checks
+- **Stable**: tested releases. The current stable is **2.0.7**; it has no internet permission and no in-app update checker, and official plugin downloads open in your browser.
+- **Beta**: public pre-releases on GitHub with automatic update checks. The current beta is **1.9.18**.
 - **Canary**: internal test builds, never published
 
 ## Support
