@@ -896,4 +896,148 @@ object SafeFileOps {
         } catch (_: Exception) { }
         SweepReport(removed, restored, kept, failed)
     }
+
+    /**
+     * Nome singolo valido per rinomina / nuova cartella / nuovo file:
+     * un solo componente, mai un percorso. Prima "a/b" in rinomina
+     * spostava il file in una sottocartella (o falliva senza spiegare)
+     * e in Nuova cartella creava cartelle annidate in silenzio.
+     * Il chiamante mostra un errore chiaro se ritorna false.
+     * Backslash resta lecito: su Android e' un carattere di nome valido.
+     */
+    fun isValidEntryName(name: String): Boolean =
+        name.isNotBlank() && name != "." && name != ".." &&
+            !name.contains('/') && !name.contains('\u0000')
+
+    const val EDITOR_SAVE_OK = 0
+    const val EDITOR_SAVE_CHANGED = 1
+    const val EDITOR_SAVE_FAILED = 2
+    const val EDITOR_SAVE_SYMLINK_TARGET_MISSING = 3
+
+    /**
+     * Salvataggio editor interno (logica pura, testabile su JVM).
+     *
+     * Prima il tmp veniva rinominato SOPRA il percorso aperto: se era
+     * un symlink, il link veniva sostituito da un file regolare e il
+     * target restava vecchio; i permessi del file originale andavano
+     * persi (si copiava solo il bit eseguibile).
+     * Ora si scrive sul target canonicalizzato del symlink (il link
+     * resta un link e punta allo stesso target) e i permessi POSIX
+     * del target vengono copiati sul tmp prima del rename atomico.
+     * Limite onesto: rename sostituisce l'inode, quindi proprieta',
+     * xattr e hardlink del target non sono preservati; permessi e
+     * symlink si'. Symlink rotto o verso una cartella: blocco con
+     * codice dedicato, originale mai toccato.
+     */
+    fun saveEditorText(
+        file: File,
+        payload: ByteArray,
+        expectedSize: Long,
+        expectedMtime: Long,
+        expectedDigest: ByteArray?
+    ): Int {
+        val wasSymlink = try { isSymlink(file) } catch (_: Exception) { false }
+        if (!existsNoFollow(file)) return EDITOR_SAVE_CHANGED
+        val target = canonical(file)
+        if (wasSymlink && !target.isFile) return EDITOR_SAVE_SYMLINK_TARGET_MISSING
+        if (!target.isFile) return EDITOR_SAVE_FAILED
+        if (target.length() != expectedSize ||
+            target.lastModified() != expectedMtime) return EDITOR_SAVE_CHANGED
+        val dir = target.parentFile ?: return EDITOR_SAVE_FAILED
+        var tmp: File? = null
+        try {
+            tmp = File(dir, ".krylo-edit-" + UUID.randomUUID().toString() + ".tmp")
+            FileOutputStream(tmp).use { out ->
+                out.write(payload); out.flush(); out.fd.sync()
+            }
+            // Permessi veri del target sul tmp, prima del rename.
+            try {
+                val perms = Files.getPosixFilePermissions(target.toPath())
+                Files.setPosixFilePermissions(tmp.toPath(), perms)
+            } catch (_: Exception) {
+                try {
+                    tmp.setReadable(target.canRead(), false)
+                    tmp.setWritable(target.canWrite(), false)
+                    tmp.setExecutable(target.canExecute(), false)
+                } catch (_: Exception) { }
+            }
+            // Ricontrollo subito prima del commit: dimensione, mtime,
+            // hash originale e symlink ancora sullo stesso target.
+            val nowDigest = try {
+                // Lettura con cap: se il file e' cresciuto nel frattempo
+                // non lo carico tutto in memoria, il digest non
+                // coinciderebbe comunque e il salvataggio si blocca.
+                val cap = expectedSize + 1
+                val out = java.io.ByteArrayOutputStream()
+                target.inputStream().use { input ->
+                    val buf = ByteArray(65536)
+                    var remaining = cap
+                    while (remaining > 0) {
+                        val n = input.read(buf, 0,
+                            minOf(buf.size.toLong(), remaining).toInt())
+                        if (n < 0) break
+                        out.write(buf, 0, n); remaining -= n
+                    }
+                }
+                if (out.size().toLong() > expectedSize) null
+                else MessageDigest.getInstance("SHA-256").digest(out.toByteArray())
+            } catch (_: Exception) { null }
+            val stillSameLink = try {
+                isSymlink(file) == wasSymlink && canonical(file) == target
+            } catch (_: Exception) { false }
+            if (!stillSameLink || target.length() != expectedSize ||
+                target.lastModified() != expectedMtime ||
+                expectedDigest == null || nowDigest == null ||
+                !expectedDigest.contentEquals(nowDigest)) {
+                return EDITOR_SAVE_CHANGED
+            }
+            try {
+                Files.move(tmp.toPath(), target.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: Exception) {
+                Files.move(tmp.toPath(), target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING)
+            }
+            return if (target.isFile && target.length() == payload.size.toLong())
+                EDITOR_SAVE_OK else EDITOR_SAVE_FAILED
+        } catch (_: Exception) {
+            return EDITOR_SAVE_FAILED
+        } finally {
+            try { tmp?.let { if (existsNoFollow(it)) it.delete() } }
+            catch (_: Exception) { }
+        }
+    }
+
+    /**
+     * Camminata ricorsiva pura per categorie/ricerca/Pulizia: cartelle
+     * gia' visitate per percorso canonico (un symlink non fa contare
+     * gli stessi file due volte ne' crea cicli), nomi in [skipNames]
+     * e cartelle nascoste (se [showHidden] e' false) non scese.
+     * [maxDepth] e' il numero massimo di livelli di cartella sotto
+     * [root] che vengono aperti: con 6 i file oltre il sesto livello
+     * mancavano da conteggi e liste categoria Home.
+     */
+    fun walkFiles(
+        root: File,
+        maxDepth: Int,
+        showHidden: Boolean,
+        skipNames: Set<String>,
+        visit: (File) -> Unit
+    ) {
+        val visitedDirs = HashSet<String>()
+        fun walk(dir: File, depth: Int) {
+            if (depth > maxDepth) return
+            val key = try { dir.canonicalPath } catch (_: Exception) { dir.absolutePath }
+            if (!visitedDirs.add(key)) return
+            val children = try { dir.listFiles() } catch (_: Exception) { null } ?: return
+            for (f in children) {
+                if (f.isDirectory) {
+                    if (f.name !in skipNames && (showHidden || !f.name.startsWith(".")))
+                        walk(f, depth + 1)
+                } else visit(f)
+            }
+        }
+        walk(root, 0)
+    }
 }

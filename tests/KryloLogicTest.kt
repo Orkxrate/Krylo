@@ -40,6 +40,9 @@ fun main() {
         testNeutralName()
         testArchiveBrowser()
         testSignatureChange()
+        testEntryName()
+        testEditorSave(root)
+        testWalkDepth(root)
     } finally {
         root.deleteRecursively()
     }
@@ -375,4 +378,112 @@ private fun testSignatureChange() {
         !UpdateLogic.effectiveSignatureChange("note normali", diffSigner))
     check("stable non riceve beta firma cambiata",
         UpdateLogic.findUpdate(listOf(rel), 209, "2.0.5", UpdateLogic.Channel.STABLE) == null)
+}
+
+private fun testEntryName() {
+    // Nomi con / in rinomina/nuova cartella/nuovo file: bloccati.
+    check("nome semplice valido", SafeFileOps.isValidEntryName("foto.jpg"))
+    check("nome con spazi valido", SafeFileOps.isValidEntryName("la mia foto.jpg"))
+    check("nome con backslash valido su Android",
+        SafeFileOps.isValidEntryName("a\\b.txt"))
+    check("nome con / rifiutato", !SafeFileOps.isValidEntryName("a/b.txt"))
+    check("nome ../ rifiutato", !SafeFileOps.isValidEntryName("../evil.txt"))
+    check("nome / assoluto rifiutato", !SafeFileOps.isValidEntryName("/etc/passwd"))
+    check("nome . rifiutato", !SafeFileOps.isValidEntryName("."))
+    check("nome .. rifiutato", !SafeFileOps.isValidEntryName(".."))
+    check("nome vuoto rifiutato", !SafeFileOps.isValidEntryName(""))
+    check("nome solo spazi rifiutato", !SafeFileOps.isValidEntryName("   "))
+}
+
+private fun digestOf(f: File): ByteArray =
+    java.security.MessageDigest.getInstance("SHA-256").digest(f.readBytes())
+
+private fun testEditorSave(root: File) {
+    val dir = File(root, "editor").apply { mkdirs() }
+
+    // File regolare: permessi POSIX preservati (prima solo eseguibile).
+    val plain = File(dir, "plain.txt").apply { writeText("vecchio") }
+    val plainPerms = setOf(
+        java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+        java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
+        java.nio.file.attribute.PosixFilePermission.GROUP_READ)
+    try {
+        Files.setPosixFilePermissions(plain.toPath(), plainPerms)
+    } catch (e: Exception) { println("skip - permessi POSIX: ${e.message}") }
+    val plainResult = SafeFileOps.saveEditorText(
+        plain, "nuovo contenuto".toByteArray(),
+        plain.length(), plain.lastModified(), digestOf(plain))
+    checkEq("editor file regolare ok", SafeFileOps.EDITOR_SAVE_OK, plainResult)
+    checkEq("editor file regolare contenuto", "nuovo contenuto", plain.readText())
+    try {
+        checkEq("editor permessi preservati", plainPerms,
+            Files.getPosixFilePermissions(plain.toPath()))
+    } catch (e: Exception) { println("skip - lettura permessi: ${e.message}") }
+
+    // Symlink: si scrive sul target, il link resta un link.
+    val target = File(dir, "target.txt").apply { writeText("prima") }
+    val link = File(dir, "link.txt")
+    try {
+        Files.createSymbolicLink(link.toPath(), target.toPath())
+        val linkResult = SafeFileOps.saveEditorText(
+            link, "dopo".toByteArray(),
+            link.length(), link.lastModified(), digestOf(link))
+        checkEq("editor symlink ok", SafeFileOps.EDITOR_SAVE_OK, linkResult)
+        check("editor symlink resta symlink", Files.isSymbolicLink(link.toPath()))
+        checkEq("editor symlink target aggiornato", "dopo", target.readText())
+        checkEq("editor symlink lettura via link", "dopo", link.readText())
+
+        // Symlink rotto: blocco dedicato, link non sostituito.
+        val broken = File(dir, "broken.txt")
+        Files.createSymbolicLink(broken.toPath(), File(dir, "manca.txt").toPath())
+        val brokenResult = SafeFileOps.saveEditorText(
+            broken, "x".toByteArray(), 0L, 0L, ByteArray(32))
+        checkEq("editor symlink rotto bloccato",
+            SafeFileOps.EDITOR_SAVE_SYMLINK_TARGET_MISSING, brokenResult)
+        check("editor symlink rotto resta link",
+            Files.isSymbolicLink(broken.toPath()) &&
+                !File(dir, "manca.txt").exists())
+    } catch (e: Exception) {
+        println("skip - symlink editor: ${e.message}")
+    }
+
+    // Cambiato su disco dopo l'apertura: blocco, niente sovrascrittura.
+    val changed = File(dir, "changed.txt").apply { writeText("aperto") }
+    val sizeAtOpen = changed.length()
+    val mtimeAtOpen = changed.lastModified()
+    val digestAtOpen = digestOf(changed)
+    changed.writeText("modificato da altri, piu lungo")
+    val changedResult = SafeFileOps.saveEditorText(
+        changed, "mio".toByteArray(), sizeAtOpen, mtimeAtOpen, digestAtOpen)
+    checkEq("editor cambiato su disco bloccato",
+        SafeFileOps.EDITOR_SAVE_CHANGED, changedResult)
+    checkEq("editor cambiato su disco intatto",
+        "modificato da altri, piu lungo", changed.readText())
+}
+
+private fun testWalkDepth(root: File) {
+    // File oltre il sesto livello: con maxDepth 6 mancava dalle
+    // categorie Home, con 12 (default attuale) viene trovato.
+    var deep = File(root, "walk")
+    for (i in 1..9) deep = File(deep, "livello$i")
+    deep.mkdirs()
+    val deepFile = File(deep, "profondo.jpg").apply { writeText("x") }
+    File(root, "walk/vicino.jpg").writeText("x")
+    File(root, "walk/Android").mkdirs()
+    File(root, "walk/Android/nascosto.jpg").writeText("x")
+
+    fun collect(maxDepth: Int): List<String> {
+        val found = mutableListOf<String>()
+        SafeFileOps.walkFiles(File(root, "walk"), maxDepth, false,
+            setOf("Android")) { found.add(it.name) }
+        return found
+    }
+    check("walk profondita 6 perde il file profondo",
+        "profondo.jpg" !in collect(6))
+    val at12 = collect(12)
+    check("walk profondita 12 trova il file profondo", "profondo.jpg" in at12)
+    check("walk trova il file vicino", "vicino.jpg" in at12)
+    check("walk salta Android", "nascosto.jpg" !in at12)
+    checkEq("walk nessun duplicato", at12.size, at12.toSet().size)
+    check("file profondo esiste davvero", deepFile.isFile)
 }

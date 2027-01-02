@@ -1,0 +1,26 @@
+Third-party components in Krylo Manager
+=======================================
+
+Krylo Manager itself is free software under the GNU General Public
+License v3.0 (see the LICENSE file in the source repository).
+
+It bundles the following third-party libraries. Their full license
+texts follow in this section of the app and in the libs/ folder of
+the source repository.
+
+1. Shizuku API 13.1.5 (shizuku-api, shizuku-aidl, shizuku-provider,
+   shizuku-shared) - MIT License, Copyright (c) 2021 RikkaW.
+   Used for the optional Shizuku/Sui privileged access.
+   Full text: LICENSE-Shizuku-MIT.txt
+
+2. XZ for Java 1.9 (org.tukaani:xz) - public domain.
+   Used to decompress XZ entries inside archives.
+   Full text: LICENSE-XZ-public-domain.txt
+
+3. PDFBox Android 2.0.27.0 - Apache License 2.0.
+   Used for PDF viewing and annotations.
+   Full text: LICENSE-Apache-2.0.txt
+
+4. ZXing core 3.5.3 - Apache License 2.0.
+   Used for QR/barcode decoding.
+   Full text: LICENSE-Apache-2.0.txt

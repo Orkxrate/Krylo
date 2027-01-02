@@ -3,6 +3,12 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+// Version comes from ../version.properties, the single version
+// source of truth shared with build.sh / build-release.sh (the
+// documented release route, no Gradle wrapper is shipped).
+def versionProps = new Properties()
+file('../version.properties').withInputStream { versionProps.load(it) }
+
 android {
     namespace 'it.spaziolibero.app'
     compileSdk 34
@@ -11,8 +17,8 @@ android {
         applicationId 'it.spaziolibero.app'
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        versionCode versionProps.getProperty('stableVersionCode').toInteger()
+        versionName versionProps.getProperty('stableVersionName')
     }
 
     buildTypes {
@@ -30,4 +36,8 @@ android {
 }
 
 dependencies {
+    // Bundled jars, checksummed in libs/SHA256SUMS and verified by
+    // build.sh before compiling. Licenses: libs/LICENSE-*.txt and
+    // in the app under Settings > About > Third-party licenses.
+    implementation fileTree(dir: '../libs', include: ['*.jar'])
 }

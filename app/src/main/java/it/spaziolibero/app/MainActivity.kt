@@ -602,6 +602,7 @@ class MainActivity : Activity() {
     private fun appLocale(): Locale = Locale(langCode())
     private fun t(key: String): String {
         val lang = langCode()
+        (STRINGS46[lang]?.get(key) ?: STRINGS46["en"]?.get(key))?.let { return it }
         (STRINGS45[lang]?.get(key) ?: STRINGS45["en"]?.get(key))?.let { return it }
         (STRINGS44[lang]?.get(key) ?: STRINGS44["en"]?.get(key))?.let { return it }
         (STRINGS43[lang]?.get(key) ?: STRINGS43["en"]?.get(key))?.let { return it }
@@ -692,6 +693,16 @@ class MainActivity : Activity() {
         // split pre-sessione, hint cestino (origine), 6 lingue.
         // Beta 1.9.17: cambio firma, alert pre-installazione. 6 lingue.
         // 1.6.56 canary interna: editor testo interno scrivibile.
+        // 2.0.9 stable: nomi con / bloccati con errore chiaro,
+        // editor su symlink, licenze terze nell'app. 6 lingue.
+        private val STRINGS46: Map<String, Map<String, String>> = mapOf(
+            "it" to mapOf("invalid_name" to "Nome non valido: usa un solo nome, senza \u00ab/\u00bb.", "text_symlink_broken" to "Questo \u00e8 un collegamento a un file che non esiste pi\u00f9: salvataggio bloccato, originale non toccato.", "licenses_title" to "Licenze di terze parti", "licenses_sub" to "Shizuku, XZ, PDFBox e ZXing: testi completi dentro l'app"),
+            "en" to mapOf("invalid_name" to "Invalid name: use a single name, without \u201c/\u201d.", "text_symlink_broken" to "This is a link to a file that no longer exists: saving blocked, original untouched.", "licenses_title" to "Third-party licenses", "licenses_sub" to "Shizuku, XZ, PDFBox and ZXing: full texts inside the app"),
+            "es" to mapOf("invalid_name" to "Nombre no v\u00e1lido: usa un solo nombre, sin \u00ab/\u00bb.", "text_symlink_broken" to "Esto es un enlace a un archivo que ya no existe: guardado bloqueado, original intacto.", "licenses_title" to "Licencias de terceros", "licenses_sub" to "Shizuku, XZ, PDFBox y ZXing: textos completos dentro de la app"),
+            "fr" to mapOf("invalid_name" to "Nom invalide : utilisez un seul nom, sans \u00ab / \u00bb.", "text_symlink_broken" to "Ceci est un lien vers un fichier qui n'existe plus : enregistrement bloqu\u00e9, original intact.", "licenses_title" to "Licences tierces", "licenses_sub" to "Shizuku, XZ, PDFBox et ZXing : textes complets dans l'app"),
+            "de" to mapOf("invalid_name" to "Ung\u00fcltiger Name: nur ein Name, ohne \u201e/\u201c.", "text_symlink_broken" to "Dies ist ein Link zu einer Datei, die es nicht mehr gibt: Speichern blockiert, Original unver\u00e4ndert.", "licenses_title" to "Lizenzen Dritter", "licenses_sub" to "Shizuku, XZ, PDFBox und ZXing: vollst\u00e4ndige Texte in der App"),
+            "pt" to mapOf("invalid_name" to "Nome inv\u00e1lido: usa um s\u00f3 nome, sem \u00ab/\u00bb.", "text_symlink_broken" to "Isto \u00e9 uma liga\u00e7\u00e3o para um ficheiro que j\u00e1 n\u00e3o existe: guardar bloqueado, original intacto.", "licenses_title" to "Licen\u00e7as de terceiros", "licenses_sub" to "Shizuku, XZ, PDFBox e ZXing: textos completos dentro da app")
+        )
         private val STRINGS45: Map<String, Map<String, String>> = mapOf(
             "it" to mapOf("text_save" to "Salva", "text_saved" to "File salvato", "text_save_fail" to "Salvataggio non riuscito: file originale non toccato", "text_write_here" to "Scrivi qui\u2026", "text_too_large_ro" to "File grande: anteprima dei primi 512 KB, sola lettura per non perdere il resto.", "text_binary_ro" to "Contenuto non testuale o non UTF-8: sola lettura, niente salvataggio.", "text_unsaved_t" to "Modifiche non salvate", "text_unsaved_msg" to "Chiudere senza salvare le modifiche?", "text_discard" to "Chiudi senza salvare", "text_changed_on_disk" to "Il file \u00e8 cambiato su disco: salvataggio bloccato per non sovrascrivere le altre modifiche."),
             "en" to mapOf("text_save" to "Save", "text_saved" to "File saved", "text_save_fail" to "Save failed: original file untouched", "text_write_here" to "Write here\u2026", "text_too_large_ro" to "Large file: preview of the first 512 KB, read-only so the rest is not lost.", "text_binary_ro" to "Non-text or non-UTF-8 content: read-only, saving disabled.", "text_unsaved_t" to "Unsaved changes", "text_unsaved_msg" to "Close without saving your changes?", "text_discard" to "Close without saving", "text_changed_on_disk" to "The file changed on disk: saving blocked so the other changes are not overwritten."),
@@ -3560,23 +3571,15 @@ class MainActivity : Activity() {
         if (selected.isNotEmpty()) selectionBar()
     }
 
-    private fun walkFiles(maxDepth: Int = 6, visit: (File) -> Unit) {
-        val skip = setOf("Android", ".KryloManagerTrash", ".KryloTrash", ".SpazioLiberoTrash")
-        // Cartelle gia' visitate per percorso canonico: un link simbolico
-        // non deve far contare gli stessi file due volte ne' creare cicli.
-        val visitedDirs = HashSet<String>()
-        fun walk(dir: File, depth: Int) {
-            if (depth > maxDepth) return
-            val key = try { dir.canonicalPath } catch (e: Exception) { dir.absolutePath }
-            if (!visitedDirs.add(key)) return
-            val children = try { dir.listFiles() } catch (e: Exception) { null } ?: return
-            for (f in children) {
-                if (f.isDirectory) {
-                    if (f.name !in skip && (showHidden || !f.name.startsWith("."))) walk(f, depth + 1)
-                } else visit(f)
-            }
-        }
-        walk(Environment.getExternalStorageDirectory(), 0)
+    // Profondita' 12 (prima 6): i file oltre il sesto livello di
+    // cartelle mancavano da conteggi e liste categoria Home e dalla
+    // ricerca globale. Dedup per percorso canonico in SafeFileOps:
+    // un symlink non fa contare gli stessi file due volte ne' crea cicli.
+    private fun walkFiles(maxDepth: Int = 12, visit: (File) -> Unit) {
+        SafeFileOps.walkFiles(
+            Environment.getExternalStorageDirectory(), maxDepth, showHidden,
+            setOf("Android", ".KryloManagerTrash", ".KryloTrash", ".SpazioLiberoTrash"),
+            visit)
     }
     private fun categoryStats(): Map<String, Pair<Int, Long>> {
         if (!statsStale) statsCache?.let { return it }
@@ -3647,7 +3650,10 @@ class MainActivity : Activity() {
         val priority = listOf("DCIM", "Pictures", "Download", "Movies", "Music",
             "Documents", "Recordings", "Screenshots")
         fun scanDir(dir: File, depth: Int) {
-            if (depth > 6) return
+            // Profondita' 10 (prima 6): recenti annidati oltre il
+            // sesto livello nelle cartelle utente non si perdevano
+            // solo perche' troppo in fondo.
+            if (depth > 10) return
             val children = try { dir.listFiles() } catch (e: Exception) { null } ?: return
             for (f in children) {
                 if (f.isDirectory) {
@@ -3657,12 +3663,12 @@ class MainActivity : Activity() {
             }
         }
         for (name in priority) scanDir(File(root, name), 0)
-        // File sciolti in radice e altre cartelle non prioritarie (depth 3)
+        // File sciolti in radice e altre cartelle non prioritarie (depth 6/10)
         try {
             root.listFiles()?.forEach { f ->
                 if (f.isFile) consider(f, f.lastModified())
                 else if (f.name !in priority && f.name != "Android" &&
-                    (showHidden || !f.name.startsWith("."))) scanDir(f, 4)
+                    (showHidden || !f.name.startsWith("."))) scanDir(f, 6)
             }
         } catch (e: Exception) { }
         val sorted = score.entries
@@ -4164,6 +4170,9 @@ class MainActivity : Activity() {
         dialog().setTitle(t("new_text_file")).setView(input)
             .setPositiveButton("OK") { _, _ ->
                 val name = input.text.toString().trim().ifEmpty { "file.txt" }
+                if (!SafeFileOps.isValidEntryName(name)) {
+                    toast(t("invalid_name"), true); return@setPositiveButton
+                }
                 val f = File(currentDir, if (name.contains(".")) name else "$name.txt")
                 try {
                     if (f.createNewFile()) {
@@ -7123,55 +7132,24 @@ class MainActivity : Activity() {
                             else ByteArray(0)) + outText.toByteArray(Charsets.UTF_8)
                         btnView.isEnabled = false
                         thread {
-                            var result = 0 // 0 ok, 1 cambiato su disco, 2 errore
-                            var tmp: File? = null
-                            try {
-                                if (!f.exists() || f.length() != sizeAtOpen ||
-                                    f.lastModified() != mtimeAtOpen) {
-                                    result = 1
-                                } else {
-                                    val dir = f.parentFile ?: throw Exception("no parent")
-                                    tmp = File(dir, ".krylo-edit-" +
-                                        java.util.UUID.randomUUID().toString() + ".tmp")
-                                    java.io.FileOutputStream(tmp).use { out ->
-                                        out.write(payload); out.flush(); out.fd.sync()
-                                    }
-                                    try {
-                                        if (f.canExecute()) tmp.setExecutable(true, false)
-                                    } catch (e: Exception) {}
-                                    // Ricontrollo subito prima del rename:
-                                    // dimensione, mtime e hash originale.
-                                    val nowDigest = try {
-                                        val b = f.inputStream().use { input ->
-                                            readBytesCapped(input, cap)
-                                        }
-                                        if (b == null) null else
-                                            java.security.MessageDigest
-                                                .getInstance("SHA-256").digest(b)
-                                    } catch (e: Exception) { null }
-                                    if (f.length() != sizeAtOpen ||
-                                        f.lastModified() != mtimeAtOpen ||
-                                        originalDigest == null || nowDigest == null ||
-                                        !originalDigest!!.contentEquals(nowDigest)) {
-                                        result = 1
-                                    } else if (!tmp.renameTo(f)) {
-                                        result = 2
-                                    }
-                                }
-                            } catch (e: Exception) { result = 2 }
-                            finally {
-                                try { tmp?.let { if (it.exists()) it.delete() } }
-                                catch (e: Exception) {}
-                            }
+                            // Logica in SafeFileOps.saveEditorText:
+                            // scrive sul target del symlink (il link
+                            // resta un link) preservando i permessi,
+                            // mai rename sopra il percorso aperto.
+                            val result = SafeFileOps.saveEditorText(
+                                f, payload, sizeAtOpen, mtimeAtOpen, originalDigest)
                             runOnUiThread {
                                 btnView.isEnabled = true
                                 when (result) {
-                                    0 -> {
+                                    SafeFileOps.EDITOR_SAVE_OK -> {
                                         dirty = false; invalidateCache()
                                         notifyMediaAdded(listOf(f.absolutePath))
                                         toast(t("text_saved")); dlg.dismiss()
                                     }
-                                    1 -> toast(t("text_changed_on_disk"), true)
+                                    SafeFileOps.EDITOR_SAVE_CHANGED ->
+                                        toast(t("text_changed_on_disk"), true)
+                                    SafeFileOps.EDITOR_SAVE_SYMLINK_TARGET_MISSING ->
+                                        toast(t("text_symlink_broken"), true)
                                     else -> toast(t("text_save_fail"), true)
                                 }
                             }
@@ -7473,7 +7451,11 @@ class MainActivity : Activity() {
                 if (name.isNotEmpty() && name != f.name) {
                     val dest = File(f.parentFile, name)
                     when {
-                        dest.exists() -> toast(t("exists_name"))
+                        // "a/b" non e' un nome: prima spostava in una
+                        // sottocartella o falliva senza spiegare.
+                        !SafeFileOps.isValidEntryName(name) ->
+                            toast(t("invalid_name"), true)
+                        SafeFileOps.existsNoFollow(dest) -> toast(t("exists_name"))
                         !hasAccess() -> { toast(t("perm_needed")); requestAccess() }
                         f.renameTo(dest) && dest.exists() -> {
                             notifyMediaRemoved(listOf(f.absolutePath))
@@ -7506,7 +7488,11 @@ class MainActivity : Activity() {
                 val name = input.text.toString().trim()
                 if (name.isNotEmpty()) {
                     val newDir = File(currentDir, name)
-                    if (newDir.isDirectory || newDir.mkdirs()) {
+                    // "a/b" non e' un nome: prima mkdirs creava
+                    // cartelle annidate in silenzio.
+                    if (!SafeFileOps.isValidEntryName(name)) {
+                        toast(t("invalid_name"), true)
+                    } else if (newDir.isDirectory || newDir.mkdir()) {
                         invalidateCache(); toast(t("folder_created"))
                         currentDir = newDir; categoryFilter = null; searchActive = false
                         selected.clear(); savedScrollY = 0; tab = "file"; buildBottomNav(); showFiles()
@@ -10213,6 +10199,7 @@ class MainActivity : Activity() {
                 .setMessage(t("about_desc") + "\n\napp.krylo@gmail.com")
                 .setPositiveButton("OK", null).show()
         }
+        settingRow(t("licenses_title"), t("licenses_sub")) { showLicenses() }
         if (!STABLE_CHANNEL) {
             sectionTitle(t("upd_title"))
             toggleRow(t("upd_auto"), t("upd_auto_sub"), "update_auto", true)
@@ -10222,6 +10209,28 @@ class MainActivity : Activity() {
                 checkForUpdates(true)
             }
         }
+    }
+    // Licenze terze dentro l'APK (assets/licenses/): attribuzioni e
+    // testi completi leggibili offline, senza rete anche in stable.
+    private fun showLicenses() {
+        val files = listOf(
+            "licenses/THIRD-PARTY-NOTICES.txt",
+            "licenses/LICENSE-Apache-2.0.txt",
+            "licenses/LICENSE-Shizuku-MIT.txt",
+            "licenses/LICENSE-XZ-public-domain.txt")
+        val text = files.joinToString("\n\n----------------\n\n") { path ->
+            try {
+                assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } catch (e: Exception) { path }
+        }
+        val body = label(text, 13f, ink).apply {
+            setTextIsSelectable(true)
+            ellipsize = null; maxLines = Int.MAX_VALUE
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+        }
+        val scroll = ScrollView(this).apply { addView(body) }
+        dialog().setTitle(t("licenses_title")).setView(scroll)
+            .setPositiveButton("OK", null).show()
     }
     private fun chooseNumber(title: String, values: List<Int>, current: Int, onPick: (Int) -> Unit) {
         sheetMenu(title, values.map { if (it == current) "✓ $it" else "$it" }) { w -> onPick(values[w]) }

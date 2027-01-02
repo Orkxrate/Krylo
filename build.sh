@@ -2,12 +2,17 @@
 # Build Krylo Manager SENZA Gradle: aapt2 + kotlinc + d8 + zipalign + apksigner.
 #
 # Uso:
-#   ./build.sh [versionCode] [versionName]     canary/beta (default 211 1.6.50-canary)
-#   ./build-release.sh <versionCode> <versionName>   stable (obbligatori)
+#   ./build.sh [versionCode] [versionName]     canary/beta
+#   ./build-release.sh [versionCode] [versionName]   stable
+# Senza argomenti usa version.properties (unica fonte di verita'
+# della versione, condivisa con app/build.gradle): beta per build.sh,
+# stable per build-release.sh. Una build release con versione diversa
+# da quella stable dichiarata in version.properties viene rifiutata:
+# prima si aggiorna quel file, poi si compila.
 #
 # Regole:
-# - versionCode monotono: deve essere > 209 (stable 2.0.5 vc209 e' l'ultima
-#   pubblicata); i default bassi di app/build.gradle (vc1) sono rifiutati.
+# - versionCode monotono su un'unica sequenza tra canali, in ordine di
+#   pubblicazione; valori bassi/default (vc1) sono rifiutati.
 # - canary/beta: INTERNET iniettata solo nel manifest di staging (update
 #   checker GitHub), firma con chiave debug/canary fuori repo.
 # - stable: niente INTERNET (verificato nel manifest e nell'APK finale),
@@ -40,20 +45,35 @@ else
     APP_DIR="$SCRIPT_DIR"
 fi
 TOOLCHAIN_DIR="${KRYLO_TOOLCHAIN:-$APP_DIR/toolchain}"
-OUT_DIR="${KRYLO_OUT_DIR:-$HOME/workspace/your_files}"
+OUT_DIR="${KRYLO_OUT_DIR:-$REPO_DIR/build/outputs}"
 MIN_VERSION_CODE_EXCLUSIVE=209
 
 die() { echo "ERRORE: $*" >&2; exit 1; }
 info() { echo "==> $*"; }
 
 # ---------- argomenti e guardie versione ----------
+VERSION_FILE="$REPO_DIR/version.properties"
+[ -f "$VERSION_FILE" ] || die "manca $VERSION_FILE (fonte unica della versione)"
+version_prop() {
+    sed -n "s/^$1=//p" "$VERSION_FILE" | head -n 1 | tr -d '\r'
+}
+STABLE_VC="$(version_prop stableVersionCode)"
+STABLE_VN="$(version_prop stableVersionName)"
+BETA_VC="$(version_prop betaVersionCode)"
+BETA_VN="$(version_prop betaVersionName)"
+[ -n "$STABLE_VC" ] && [ -n "$STABLE_VN" ] && [ -n "$BETA_VC" ] && [ -n "$BETA_VN" ] \
+    || die "version.properties incompleto: servono stableVersionCode/Name e betaVersionCode/Name."
 VC="${1:-}"
 VN="${2:-}"
 if [ "$MODE" = "canary" ]; then
-    VC="${VC:-211}"
-    VN="${VN:-1.6.50-canary}"
+    VC="${VC:-$BETA_VC}"
+    VN="${VN:-$BETA_VN}"
 elif [ "$MODE" = "release" ]; then
-    [ -n "$VC" ] && [ -n "$VN" ] || die "build-release.sh richiede <versionCode> <versionName> espliciti."
+    VC="${VC:-$STABLE_VC}"
+    VN="${VN:-$STABLE_VN}"
+    if [ "$VC" != "$STABLE_VC" ] || [ "$VN" != "$STABLE_VN" ]; then
+        die "build release $VN vc$VC diversa da version.properties (stable $STABLE_VN vc$STABLE_VC): aggiorna prima version.properties."
+    fi
 else
     die "KRYLO_BUILD_MODE non valido: $MODE (canary|release)"
 fi
@@ -61,7 +81,7 @@ case "$VC" in
     ''|*[!0-9]*) die "versionCode non numerico: '$VC'" ;;
 esac
 if [ "$VC" -le "$MIN_VERSION_CODE_EXCLUSIVE" ]; then
-    die "versionCode $VC rifiutato: deve essere > $MIN_VERSION_CODE_EXCLUSIVE (ultima stable pubblicata vc209). Niente build con versionCode basso/default."
+    die "versionCode $VC rifiutato: deve essere > $MIN_VERSION_CODE_EXCLUSIVE. Niente build con versionCode basso/default."
 fi
 if ! printf '%s' "$VN" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-.+][A-Za-z0-9.-]+)?$'; then
     die "versionName non valido: '$VN' (atteso es. 1.6.50-canary o 2.0.6)"
@@ -90,11 +110,14 @@ find_tool() {
         echo "$2"; return 0
     fi
     if command -v "$1" >/dev/null 2>&1; then command -v "$1"; return 0; fi
-    if [ -d "$TOOLCHAIN_DIR" ]; then
-        local found
-        found="$(find "$TOOLCHAIN_DIR" -type f -name "$1" -perm -u+x 2>/dev/null | sort | head -n 1)"
-        if [ -n "$found" ]; then echo "$found"; return 0; fi
-    fi
+    local base
+    for base in "$TOOLCHAIN_DIR" "$REPO_DIR/toolchain"; do
+        if [ -d "$base" ]; then
+            local found
+            found="$(find "$base" -type f -name "$1" -perm -u+x 2>/dev/null | sort | head -n 1)"
+            if [ -n "$found" ]; then echo "$found"; return 0; fi
+        fi
+    done
     return 1
 }
 
@@ -112,7 +135,7 @@ D8_BIN_FOUND="$(find_tool d8 "${D8_BIN:-}")" || MISSING="$MISSING d8"
 # android.jar: override, ANDROID_HOME/SDK_ROOT, toolchain (preferisci android-34)
 ANDROID_JAR_FOUND="${ANDROID_JAR:-}"
 if [ -z "$ANDROID_JAR_FOUND" ]; then
-    for base in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$TOOLCHAIN_DIR"; do
+    for base in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$TOOLCHAIN_DIR" "$REPO_DIR/toolchain"; do
         [ -n "$base" ] && [ -d "$base" ] || continue
         ANDROID_JAR_FOUND="$(find "$base" -path '*/platforms/android-34/android.jar' -type f 2>/dev/null | sort | head -n 1)"
         [ -n "$ANDROID_JAR_FOUND" ] && break
